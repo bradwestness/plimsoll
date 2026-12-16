@@ -1,0 +1,54 @@
+//! Core verification engine for **Plimsoll** (`verifiedmark-core/0.1` + `verifiedmark-rust/0.1`).
+//!
+//! Provides:
+//! - [`spec`] — `*.rs.v.md` specification parser and canonical `verifiedmark-report/0.1` types.
+//! - [`analyzer`] — `syn`-based Rust capability confinement, purity, and export parity checks.
+//! - [`smt`] — Contract parser, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM prover,
+//!   and SHA-256 disk-cached Z3 solver bridge.
+//! - [`pipeline`] — Multi-stage verification orchestrator.
+//! - [`mcp`] — Optional `ORACLE.md` stdio JSON-RPC 2.0 MCP server.
+//! - [`limits`] — Self-verified timeout & monotonicity rules (`limits.rs.v.md` ↔ `limits.rs`).
+
+pub mod analyzer;
+pub mod limits;
+pub mod mcp;
+pub mod pipeline;
+pub mod smt;
+pub mod spec;
+
+#[cfg(test)]
+plimsoll::spec_tests!("src/limits.rs.v.md", crate::limits);
+
+/// Canonical VerifiedMark Rust profile identifier.
+pub const PROFILE_ID: &str = "verifiedmark-rust/0.1";
+
+/// Canonical VerifiedMark report JSON schema version.
+pub const REPORT_SCHEMA_VERSION: &str = "verifiedmark-report/0.1";
+
+/// Canonical VerifiedMark AST JSON schema version.
+pub const AST_SCHEMA_VERSION: &str = "verifiedmark-ast/0.1";
+
+/// Top-level error type for Plimsoll verification engine operations.
+#[derive(Debug, thiserror::Error)]
+pub enum PlimsollError {
+    /// I/O error reading specs, implementations, or cache files.
+    #[error("I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    /// Z3 executable was not found or failed to run.
+    #[error("Z3 solver error: {0}")]
+    Z3(String),
+
+    /// Rust source failed to parse with `syn`.
+    #[error("Rust syntax error in '{path}': {message}")]
+    RustSyntax {
+        /// Source file path.
+        path: String,
+        /// `syn` diagnostic message.
+        message: String,
+    },
+
+    /// JSON serialization/deserialization error.
+    #[error("JSON error: {0}")]
+    Json(#[from] serde_json::Error),
+}

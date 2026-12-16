@@ -1,0 +1,50 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/plimsoll",
+    "crates/plimsoll-macros",
+    "crates/plimsoll-core",
+    "crates/cargo-plimsoll",
+    "examples/mini-redis/crates/mini-redis-core",
+    "examples/mini-redis/crates/mini-redis-server",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+authors = ["Brad Westness"]
+repository = "https://github.com/bradwestness/plimsoll"
+homepage = "https://plimsoll.westness.cc"
+documentation = "https://docs.rs/plimsoll"
+keywords = ["verifiedmark", "verification", "z3", "smt", "specification"]
+categories = ["development-tools::testing", "development-tools::cargo-plugins"]
+
+[workspace.dependencies]
+plimsoll = { version = "0.1.0", path = "crates/plimsoll" }
+plimsoll-macros = { version = "0.1.0", path = "crates/plimsoll-macros" }
+plimsoll-core = { version = "0.1.0", path = "crates/plimsoll-core" }
+clap = { version = "4.5", features = ["derive"] }
+proc-macro2 = "1.0"
+quote = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+sha2 = "0.10"
+syn = { version = "2.0", features = ["full", "visit", "extra-traits"] }
+tempfile = "3.15"
+thiserror = "2.0"
+walkdir = "2.5"
+
+[workspace.lints.rust]
+unsafe_code = "forbid"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+cognitive_complexity = "warn"
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"

@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Plimsoll P-Monogram Load-Line Mark">
+  <defs>
+    <linearGradient id="hullSteel" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#193048"/>
+      <stop offset="55%" stop-color="#102133"/>
+      <stop offset="100%" stop-color="#09131f"/>
+    </linearGradient>
+    <linearGradient id="brassRim" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#f0d28b"/>
+      <stop offset="48%" stop-color="#c69a46"/>
+      <stop offset="100%" stop-color="#7c5d23"/>
+    </linearGradient>
+    <linearGradient id="loadLine" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#d94e22"/>
+      <stop offset="55%" stop-color="#ef6f3a"/>
+      <stop offset="100%" stop-color="#f59052"/>
+    </linearGradient>
+    <linearGradient id="paintWhite" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#f8fafc"/>
+      <stop offset="100%" stop-color="#d5e1ee"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Riveted maritime hull-steel badge with brushed-brass trim -->
+  <rect x="8" y="8" width="240" height="240" rx="46" fill="url(#hullSteel)" stroke="url(#brassRim)" stroke-width="6"/>
+  <rect x="18" y="18" width="220" height="220" rx="38" fill="none" stroke="#315173" stroke-opacity="0.55" stroke-width="2"/>
+
+  <!-- Four corner brass rivets -->
+  <g fill="url(#brassRim)" stroke="#4c3812" stroke-width="1.5">
+    <circle cx="38" cy="38" r="5.5"/>
+    <circle cx="218" cy="38" r="5.5"/>
+    <circle cx="38" cy="218" r="5.5"/>
+    <circle cx="218" cy="218" r="5.5"/>
+  </g>
+
+  <!-- Upper deck-line reference bar -->
+  <rect x="66" y="42" width="66" height="8" rx="3" fill="#8fb0cf"/>
+
+  <!-- Geometric P-Plimsoll Monogram: vertical stem fused into Plimsoll ring -->
+  <!-- Sturdy left vertical stem of the P -->
+  <rect x="64" y="64" width="18" height="148" rx="6" fill="url(#paintWhite)"/>
+  <!-- Plimsoll ring forming the bowl of the P -->
+  <circle cx="114" cy="112" r="42" fill="none" stroke="url(#paintWhite)" stroke-width="16"/>
+  <!-- Inner hull-dark cutout so the P bowl stays razor sharp -->
+  <circle cx="114" cy="112" r="34" fill="url(#hullSteel)"/>
+
+  <!-- Iconic Rust-Vermilion Plimsoll horizontal load bar slicing across the P bowl -->
+  <rect x="44" y="105" width="134" height="14" rx="5" fill="url(#loadLine)"/>
+  <line x1="48" y1="108" x2="174" y2="108" stroke="#ffd2b8" stroke-opacity="0.55" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Load-line depth comb (TF, F, T, S, W) to the right of the P -->
+  <rect x="192" y="72" width="11" height="122" rx="3.5" fill="url(#paintWhite)"/>
+  <!-- Left ticks (Fresh / Tropical Fresh) -->
+  <rect x="172" y="78" width="22" height="8" rx="2.5" fill="#8fb0cf"/>
+  <rect x="172" y="108" width="22" height="8" rx="2.5" fill="url(#loadLine)"/>
+  <!-- Right ticks (Tropical, Summer, Winter) -->
+  <rect x="199" y="92" width="26" height="8" rx="2.5" fill="url(#paintWhite)"/>
+  <rect x="199" y="128" width="28" height="9" rx="2.5" fill="url(#loadLine)"/>
+  <rect x="199" y="166" width="26" height="8" rx="2.5" fill="#8fb0cf"/>
+</svg>

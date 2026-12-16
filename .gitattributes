@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sh text eol=lf
+
+# Collapse verified Rust core implementations in GitHub PR diffs so review focuses on *.rs.v.md
+examples/mini-redis/crates/mini-redis-core/src/**/*.rs linguist-generated=true
+crates/plimsoll-core/src/limits.rs linguist-generated=true

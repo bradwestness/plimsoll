@@ -1,0 +1,431 @@
+//! Rust host type model and SMT-LIB2 sort/bounds helpers (`verifiedmark-rust/0.1` §2).
+
+use std::collections::BTreeMap;
+
+use crate::analyzer::ParsedModule;
+pub use crate::smt::value::SmtVal;
+use crate::spec::{OverflowMode, PointerWidth};
+
+/// Fixed-width Rust integer metadata.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct IntKind {
+    /// `true` for `i8..i128`/`isize`, `false` for `u8..u128`/`usize`.
+    pub signed: bool,
+    /// Bit width (`8`, `16`, `32`, `64`, or `128`).
+    pub bits: u32,
+}
+
+impl IntKind {
+    /// Returns the inclusive minimum value as an SMT-LIB2 integer literal string.
+    pub fn smt_min(self) -> String {
+        if !self.signed {
+            return "0".to_string();
+        }
+        match self.bits {
+            8 => "(- 128)".to_string(),
+            16 => "(- 32768)".to_string(),
+            32 => "(- 2147483648)".to_string(),
+            128 => "(- 170141183460469231731687303715884105728)".to_string(),
+            _ => "(- 9223372036854775808)".to_string(),
+        }
+    }
+
+    /// Returns the inclusive maximum value as an SMT-LIB2 integer literal string.
+    pub fn smt_max(self) -> String {
+        match (self.signed, self.bits) {
+            (true, 8) => "127".to_string(),
+            (true, 16) => "32767".to_string(),
+            (true, 32) => "2147483647".to_string(),
+            (true, 128) => "170141183460469231731687303715884105727".to_string(),
+            (false, 8) => "255".to_string(),
+            (false, 16) => "65535".to_string(),
+            (false, 32) => "4294967295".to_string(),
+            (false, 64) => "18446744073709551615".to_string(),
+            (false, 128) => "340282366920938463463374607431768211455".to_string(),
+            _ => "9223372036854775807".to_string(),
+        }
+    }
+
+    /// Returns the SMT-LIB2 sort for this integer under `overflow`.
+    pub fn smt_sort(self, overflow: OverflowMode) -> String {
+        match overflow {
+            OverflowMode::Bv => format!("(_ BitVec {})", self.bits),
+            OverflowMode::Bv32 => "(_ BitVec 32)".to_string(),
+            OverflowMode::Bv64 => "(_ BitVec 64)".to_string(),
+            OverflowMode::Checked | OverflowMode::Unbounded => "Int".to_string(),
+        }
+    }
+
+    /// Returns the effective bit-vector width when in BV mode.
+    pub fn bv_width(self, overflow: OverflowMode) -> u32 {
+        match overflow {
+            OverflowMode::Bv32 => 32,
+            OverflowMode::Bv64 => 64,
+            _ => self.bits,
+        }
+    }
+
+    /// Returns an SMT-LIB2 range assertion `(and (>= var min) (<= var max))` for `Int` mode.
+    pub fn int_range_assertion(self, smt_expr: &str) -> String {
+        format!(
+            "(and (>= {smt_expr} {}) (<= {smt_expr} {}))",
+            self.smt_min(),
+            self.smt_max()
+        )
+    }
+
+    /// Formats a signed 128-bit integer literal into SMT-LIB2 (`Int` or `BitVec`).
+    pub fn smt_literal(self, value: i128, overflow: OverflowMode) -> String {
+        if is_bv_mode(overflow) {
+            let width = self.bv_width(overflow);
+            let mask: u128 = if width >= 128 {
+                u128::MAX
+            } else {
+                (1u128 << width) - 1
+            };
+            let bits_val = u128::from_ne_bytes(value.to_ne_bytes()) & mask;
+            format!("(_ bv{bits_val} {width})")
+        } else if value < 0 {
+            let abs = value.unsigned_abs();
+            format!("(- {abs})")
+        } else {
+            value.to_string()
+        }
+    }
+}
+
+/// Returns `true` when `mode` uses SMT-LIB2 fixed-width bit-vectors.
+pub fn is_bv_mode(mode: OverflowMode) -> bool {
+    matches!(
+        mode,
+        OverflowMode::Bv | OverflowMode::Bv32 | OverflowMode::Bv64
+    )
+}
+
+/// Infers integer kind from a Rust literal suffix or expected type hint.
+pub fn infer_int_kind(suffix: &str, expected: Option<&RustType>) -> IntKind {
+    match suffix {
+        "i8" => IntKind {
+            signed: true,
+            bits: 8,
+        },
+        "i16" => IntKind {
+            signed: true,
+            bits: 16,
+        },
+        "i32" => IntKind {
+            signed: true,
+            bits: 32,
+        },
+        "i64" | "isize" => IntKind {
+            signed: true,
+            bits: 64,
+        },
+        "i128" => IntKind {
+            signed: true,
+            bits: 128,
+        },
+        "u8" => IntKind {
+            signed: false,
+            bits: 8,
+        },
+        "u16" => IntKind {
+            signed: false,
+            bits: 16,
+        },
+        "u32" => IntKind {
+            signed: false,
+            bits: 32,
+        },
+        "u64" | "usize" => IntKind {
+            signed: false,
+            bits: 64,
+        },
+        "u128" => IntKind {
+            signed: false,
+            bits: 128,
+        },
+        _ => match expected {
+            Some(RustType::Int(k)) => *k,
+            _ => IntKind {
+                signed: true,
+                bits: 64,
+            },
+        },
+    }
+}
+
+/// Supported Rust types lowered into SMT-LIB2.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RustType {
+    /// `bool`
+    Bool,
+    /// Fixed-width signed/unsigned integer (`i8..i128`, `u8..u128`, `isize`, `usize`).
+    Int(IntKind),
+    /// `Option<T>`
+    Option(Box<RustType>),
+    /// `Result<T, E>`
+    Result(Box<RustType>, Box<RustType>),
+    /// Unit enum with ordered variant names (encoded as `0..variants.len()`).
+    Enum {
+        /// Enum type name.
+        name: String,
+        /// Ordered variant identifiers.
+        variants: Vec<String>,
+    },
+    /// Struct with scalarized fields.
+    Struct {
+        /// Struct type name.
+        name: String,
+        /// Ordered `(field_name, field_type)` pairs.
+        fields: Vec<(String, RustType)>,
+    },
+    /// Unit `()`.
+    Unit,
+}
+
+impl RustType {
+    /// Parses a Rust or VerifiedMark Core type string using declarations from `module`.
+    pub fn parse(
+        raw: &str,
+        module: &ParsedModule,
+        ptr_width: PointerWidth,
+    ) -> Result<Self, String> {
+        let trimmed = raw.trim();
+        // Strip leading `&mut ` or `&` for borrowed value parameters (handled separately for mutability).
+        let stripped = trimmed
+            .strip_prefix("&mut ")
+            .or_else(|| trimmed.strip_prefix('&'))
+            .unwrap_or(trimmed)
+            .trim();
+        let compact: String = stripped.chars().filter(|c| !c.is_whitespace()).collect();
+        let ptr_bits = match ptr_width {
+            PointerWidth::Bits32 => 32,
+            PointerWidth::Bits64 | PointerWidth::Portable => 64,
+        };
+
+        if let Some(prim) = parse_primitive_type(&compact, ptr_bits) {
+            return Ok(prim);
+        }
+        if let Some(inner) = compact
+            .strip_prefix("Option<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            let inner_ty = Self::parse(inner, module, ptr_width)?;
+            return Ok(Self::Option(Box::new(inner_ty)));
+        }
+        if let Some(inner) = compact
+            .strip_prefix("Result<")
+            .and_then(|s| s.strip_suffix('>'))
+        {
+            let parts = crate::spec::syntax::split_top_level_commas(inner);
+            if parts.len() != 2 {
+                return Err(format!("malformed Result type '{raw}'"));
+            }
+            let ok_ty = Self::parse(&parts[0], module, ptr_width)?;
+            let err_ty = Self::parse(&parts[1], module, ptr_width)?;
+            return Ok(Self::Result(Box::new(ok_ty), Box::new(err_ty)));
+        }
+        if let Some(variants) = module.enums.get(&compact) {
+            return Ok(Self::Enum {
+                name: compact,
+                variants: variants.clone(),
+            });
+        }
+        if let Some(raw_fields) = module.structs.get(&compact) {
+            let mut fields = Vec::with_capacity(raw_fields.len());
+            for (fname, fty) in raw_fields {
+                fields.push((fname.clone(), Self::parse(fty, module, ptr_width)?));
+            }
+            return Ok(Self::Struct {
+                name: compact,
+                fields,
+            });
+        }
+        Err(format!("unsupported SMT type '{raw}' (fail-closed)"))
+    }
+
+    /// Declares SMT-LIB2 `declare-const` variables for a named value and returns its [`SmtVal`]
+    /// plus domain assertions (bounds for integers / enums).
+    pub fn declare_smt_vars(
+        &self,
+        prefix: &str,
+        overflow: OverflowMode,
+        decls: &mut Vec<String>,
+        assumptions: &mut Vec<String>,
+    ) -> SmtVal {
+        match self {
+            Self::Bool => {
+                decls.push(format!("(declare-const {prefix} Bool)"));
+                SmtVal::Scalar {
+                    ty: self.clone(),
+                    expr: prefix.to_string(),
+                }
+            }
+            Self::Int(kind) => {
+                let sort = kind.smt_sort(overflow);
+                decls.push(format!("(declare-const {prefix} {sort})"));
+                if overflow == OverflowMode::Checked {
+                    assumptions.push(kind.int_range_assertion(prefix));
+                }
+                SmtVal::Scalar {
+                    ty: self.clone(),
+                    expr: prefix.to_string(),
+                }
+            }
+            Self::Enum { variants, .. } => {
+                decls.push(format!("(declare-const {prefix} Int)"));
+                let max_idx = variants.len().saturating_sub(1);
+                assumptions.push(format!("(and (>= {prefix} 0) (<= {prefix} {max_idx}))"));
+                SmtVal::Scalar {
+                    ty: self.clone(),
+                    expr: prefix.to_string(),
+                }
+            }
+            Self::Option(inner) => {
+                let is_some = format!("{prefix}__is_some");
+                decls.push(format!("(declare-const {is_some} Bool)"));
+                let val =
+                    inner.declare_smt_vars(&format!("{prefix}__val"), overflow, decls, assumptions);
+                SmtVal::Option {
+                    inner_ty: (**inner).clone(),
+                    is_some,
+                    value: Box::new(val),
+                }
+            }
+            Self::Result(ok_ty, err_ty) => {
+                let is_ok = format!("{prefix}__is_ok");
+                decls.push(format!("(declare-const {is_ok} Bool)"));
+                let ok =
+                    ok_ty.declare_smt_vars(&format!("{prefix}__ok"), overflow, decls, assumptions);
+                let err = err_ty.declare_smt_vars(
+                    &format!("{prefix}__err"),
+                    overflow,
+                    decls,
+                    assumptions,
+                );
+                SmtVal::Result {
+                    ok_ty: (**ok_ty).clone(),
+                    err_ty: (**err_ty).clone(),
+                    is_ok,
+                    ok: Box::new(ok),
+                    err: Box::new(err),
+                }
+            }
+            Self::Struct { name, fields } => {
+                let mut field_vals = BTreeMap::new();
+                for (fname, fty) in fields {
+                    let fval = fty.declare_smt_vars(
+                        &format!("{prefix}__{fname}"),
+                        overflow,
+                        decls,
+                        assumptions,
+                    );
+                    field_vals.insert(fname.clone(), fval);
+                }
+                SmtVal::Struct {
+                    name: name.clone(),
+                    fields: field_vals,
+                }
+            }
+            Self::Unit => SmtVal::Unit,
+        }
+    }
+
+    /// Produces a deterministic dummy/default SMT value of this type (used for `None`/`Err` payload padding).
+    pub fn default_smt_val(&self, overflow: OverflowMode) -> SmtVal {
+        match self {
+            Self::Bool => SmtVal::Scalar {
+                ty: Self::Bool,
+                expr: "false".to_string(),
+            },
+            Self::Int(kind) => SmtVal::Scalar {
+                ty: Self::Int(*kind),
+                expr: kind.smt_literal(0, overflow),
+            },
+            Self::Enum { .. } => SmtVal::Scalar {
+                ty: self.clone(),
+                expr: "0".to_string(),
+            },
+            Self::Option(inner) => SmtVal::Option {
+                inner_ty: (**inner).clone(),
+                is_some: "false".to_string(),
+                value: Box::new(inner.default_smt_val(overflow)),
+            },
+            Self::Result(ok_ty, err_ty) => SmtVal::Result {
+                ok_ty: (**ok_ty).clone(),
+                err_ty: (**err_ty).clone(),
+                is_ok: "false".to_string(),
+                ok: Box::new(ok_ty.default_smt_val(overflow)),
+                err: Box::new(err_ty.default_smt_val(overflow)),
+            },
+            Self::Struct { name, fields } => {
+                let mut map = BTreeMap::new();
+                for (fname, fty) in fields {
+                    map.insert(fname.clone(), fty.default_smt_val(overflow));
+                }
+                SmtVal::Struct {
+                    name: name.clone(),
+                    fields: map,
+                }
+            }
+            Self::Unit => SmtVal::Unit,
+        }
+    }
+}
+
+fn parse_primitive_type(compact: &str, ptr_bits: u32) -> Option<RustType> {
+    match compact {
+        "bool" => Some(RustType::Bool),
+        "()" | "unit" => Some(RustType::Unit),
+        "i8" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: 8,
+        })),
+        "i16" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: 16,
+        })),
+        "i32" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: 32,
+        })),
+        "i64" | "int" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: 64,
+        })),
+        "i128" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: 128,
+        })),
+        "isize" => Some(RustType::Int(IntKind {
+            signed: true,
+            bits: ptr_bits,
+        })),
+        "u8" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: 8,
+        })),
+        "u16" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: 16,
+        })),
+        "u32" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: 32,
+        })),
+        "u64" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: 64,
+        })),
+        "u128" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: 128,
+        })),
+        "usize" => Some(RustType::Int(IntKind {
+            signed: false,
+            bits: ptr_bits,
+        })),
+        _ => None,
+    }
+}

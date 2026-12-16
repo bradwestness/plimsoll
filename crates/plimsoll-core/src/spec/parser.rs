@@ -1,0 +1,489 @@
+//! State-machine parser for VerifiedMark Core `v0.1` + Rust Profile (`verifiedmark-rust/0.1`).
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use crate::spec::body::BodyState;
+use crate::spec::directives::{
+    LimitsState, PermissionState, parse_limits_line, parse_permissions_line,
+};
+use crate::spec::model::{
+    Diagnostic, DocumentKind, Severity, SpecBinding, SpecConstant, SpecDocument, SpecExpectFailure,
+    SpecFunction, SpecInvariant, SpecSequence, SpecStateMachine,
+};
+use crate::spec::syntax::{
+    detect_fence_open, find_unsafe_at_file_refs, parse_binding_bullet, parse_constant_bullet,
+    parse_function_signature, parse_invariant_bullet, unwrap_backticks,
+};
+
+const ALLOWED_H2: &[&str] = &[
+    "permissions",
+    "constants",
+    "invariants",
+    "limits",
+    "bindings",
+    "behavior",
+    "interface",
+    "tests",
+    "expect failure",
+    "state machine",
+    "states",
+    "topology",
+    "dependencies",
+];
+
+/// Result of parsing a VerifiedMark specification document.
+#[derive(Debug, Clone)]
+pub struct ParseResult {
+    /// Parsed AST when no error diagnostics occurred.
+    pub spec: Option<SpecDocument>,
+    /// All collected parse diagnostics.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+impl ParseResult {
+    /// Returns `true` when zero error diagnostics were collected.
+    pub fn passed(&self) -> bool {
+        !self
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+    }
+}
+
+/// Parses a `*.rs.v.md` specification document, collecting all structural diagnostics.
+pub fn parse_document(text: &str, spec_path: Option<&str>) -> ParseResult {
+    let mut parser = SpecParser::new(text, spec_path);
+    parser.parse()
+}
+
+#[derive(Default)]
+struct SpecParser {
+    lines: Vec<String>,
+    spec_path: Option<String>,
+    diagnostics: Vec<Diagnostic>,
+
+    name: String,
+    description_lines: Vec<String>,
+    h1_count: usize,
+    seen_h2: BTreeSet<String>,
+    doc_kinds_seen: usize,
+    doc_kind: Option<DocumentKind>,
+
+    section: String,
+    section_raw: String,
+    perms: PermissionState,
+    limits: LimitsState,
+    body: BodyState,
+
+    constants: Vec<SpecConstant>,
+    seen_constants: BTreeSet<String>,
+    invariants: Vec<SpecInvariant>,
+    bindings: Vec<SpecBinding>,
+    functions: Vec<SpecFunction>,
+    state_machines: Vec<SpecStateMachine>,
+    sequences: Vec<SpecSequence>,
+    topology: Option<String>,
+    expect_stage: Option<String>,
+    expect_contains: Option<String>,
+    has_expect_section: bool,
+    profile_sections: BTreeMap<String, Vec<String>>,
+
+    cur_seq_label: String,
+    cur_seq_seed: Option<u64>,
+}
+
+impl SpecParser {
+    fn new(text: &str, spec_path: Option<&str>) -> Self {
+        let clean = text.strip_prefix('\u{feff}').unwrap_or(text);
+        let normalized = clean.replace("\r\n", "\n").replace('\r', "\n");
+        Self {
+            lines: normalized.split('\n').map(String::from).collect(),
+            spec_path: spec_path.map(String::from),
+            ..Self::default()
+        }
+    }
+
+    fn err(&mut self, message: impl Into<String>, line: Option<usize>, target: Option<&str>) {
+        let mut diag = Diagnostic::error("parse", message);
+        if let Some(path) = &self.spec_path {
+            diag = diag.with_spec(path.clone());
+        }
+        if let Some(t) = target {
+            diag = diag.with_target(t);
+        }
+        if let Some(l) = line {
+            diag = diag.with_line(l);
+        }
+        self.diagnostics.push(diag);
+    }
+
+    fn parse(&mut self) -> ParseResult {
+        let mut in_fence = false;
+        let mut fence_char = '`';
+        let mut fence_len = 0usize;
+        let mut fence_info = String::new();
+        let mut fence_start = 0usize;
+        let mut fence_buf: Vec<String> = Vec::new();
+
+        for idx in 0..self.lines.len() {
+            let line_no = idx + 1;
+            let raw = self.lines[idx].clone();
+            let stripped = raw.trim().to_string();
+
+            if in_fence {
+                if !stripped.is_empty()
+                    && stripped.chars().all(|c| c == fence_char)
+                    && stripped.len() >= fence_len
+                {
+                    let content = fence_buf.join("\n");
+                    self.handle_fence_block(&fence_info, &content);
+                    in_fence = false;
+                    fence_buf.clear();
+                } else {
+                    fence_buf.push(raw);
+                }
+                continue;
+            }
+
+            if let Some((ch, len, info)) = detect_fence_open(&stripped) {
+                fence_char = ch;
+                fence_len = len;
+                fence_info = info;
+                fence_start = line_no;
+                in_fence = true;
+                fence_buf.clear();
+                continue;
+            }
+
+            for bad_ref in find_unsafe_at_file_refs(&stripped) {
+                self.err(
+                    format!("unsafe @file fixture path '{bad_ref}'"),
+                    Some(line_no),
+                    None,
+                );
+            }
+            self.process_line(&stripped, line_no);
+        }
+
+        if in_fence {
+            self.err("unclosed fenced code block", Some(fence_start), None);
+        }
+
+        self.finalize();
+        if self
+            .diagnostics
+            .iter()
+            .any(|d| d.severity == Severity::Error)
+        {
+            return ParseResult {
+                spec: None,
+                diagnostics: self.diagnostics.clone(),
+            };
+        }
+
+        let document_kind = self.doc_kind.unwrap_or(DocumentKind::Manifest);
+
+        let doc = SpecDocument {
+            name: self.name.clone(),
+            description: self.description_lines.join("\n").trim().to_string(),
+            document_kind,
+            permissions: self.perms.to_spec(),
+            limits: self.limits.to_spec(),
+            constants: self.constants.clone(),
+            invariants: self.invariants.clone(),
+            bindings: self.bindings.clone(),
+            functions: self.functions.clone(),
+            state_machines: self.state_machines.clone(),
+            sequences: self.sequences.clone(),
+            topology: self.topology.clone(),
+            expect_failure: self.expect_stage.clone().map(|stage| SpecExpectFailure {
+                stage,
+                contains: self.expect_contains.clone(),
+            }),
+            profile_sections: self.profile_sections.clone(),
+        };
+
+        ParseResult {
+            spec: Some(doc),
+            diagnostics: self.diagnostics.clone(),
+        }
+    }
+
+    fn handle_fence_block(&mut self, info: &str, content: &str) {
+        let lang = info
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if self.body.cur_sub == "case"
+            && let Some(key) = self.body.pending_case_key.take()
+            && let Some(case) = self.functions.last_mut().and_then(|f| f.cases.last_mut())
+        {
+            case.bindings.insert(key, content.to_string());
+            return;
+        }
+        if lang != "mermaid" {
+            return;
+        }
+        if self.body.cur_sub == "fsm" || matches!(self.section.as_str(), "state machine" | "states")
+        {
+            let target = if self.body.cur_sub == "fsm" {
+                self.functions.last().map(|f| f.name.clone())
+            } else {
+                self.body.fsm_meta.get("verify").cloned()
+            };
+            self.state_machines.push(SpecStateMachine {
+                mermaid: content.to_string(),
+                target_method: target,
+                terminal_check: self.body.fsm_meta.get("terminal_check").cloned(),
+                accepted_variant: self.body.fsm_meta.get("accepted").cloned(),
+                rejected_variant: self.body.fsm_meta.get("rejected").cloned(),
+            });
+            self.body.fsm_meta.clear();
+            if self.body.cur_sub == "fsm" {
+                self.body.cur_sub.clear();
+            }
+        } else if self.section == "sequence" || self.section.starts_with("sequence:") {
+            self.sequences.push(SpecSequence {
+                label: self.cur_seq_label.clone(),
+                mermaid: content.to_string(),
+                seed: self.cur_seq_seed,
+            });
+        } else if self.section == "topology" {
+            self.topology = Some(content.to_string());
+        }
+    }
+
+    fn process_line(&mut self, stripped: &str, line_no: usize) {
+        if let Some(title) = stripped.strip_prefix("# ") {
+            self.h1_count += 1;
+            if self.h1_count > 1 {
+                self.err(
+                    "duplicate top-level '# <name>' heading",
+                    Some(line_no),
+                    None,
+                );
+            } else {
+                self.name = title.trim().to_string();
+            }
+            self.section = "header".to_string();
+            self.body.reset();
+            return;
+        }
+        if let Some(heading) = stripped.strip_prefix("## ") {
+            self.handle_h2(heading.trim(), line_no);
+            return;
+        }
+        if let Some(sig) = stripped.strip_prefix("### ")
+            && matches!(self.section.as_str(), "behavior" | "interface" | "tests")
+        {
+            self.handle_h3(sig.trim(), line_no);
+            return;
+        }
+        if let Some(sub) = stripped.strip_prefix("#### ")
+            && matches!(self.section.as_str(), "behavior" | "interface" | "tests")
+            && let Some(func) = self.functions.last_mut()
+        {
+            if let Some(msg) = self.body.enter_h4(func, sub.trim()) {
+                let target = func.name.clone();
+                self.err(msg, Some(line_no), Some(&target));
+            }
+            return;
+        }
+        if stripped.is_empty() {
+            self.body.in_table = false;
+            self.body.expecting_table_sep = false;
+            return;
+        }
+        self.dispatch_line(stripped, line_no);
+    }
+
+    fn handle_h2(&mut self, heading: &str, line_no: usize) {
+        self.body.reset();
+        let low = heading.to_ascii_lowercase();
+        let is_multi = low == "sequence"
+            || low.starts_with("sequence:")
+            || matches!(low.as_str(), "state machine" | "states");
+        if !is_multi {
+            if !ALLOWED_H2.contains(&low.as_str()) {
+                self.err(
+                    format!("unknown H2 section '{heading}'"),
+                    Some(line_no),
+                    None,
+                );
+            } else if !self.seen_h2.insert(low.clone()) {
+                self.err(
+                    format!("duplicate H2 section '{heading}'"),
+                    Some(line_no),
+                    None,
+                );
+            }
+        }
+        match low.as_str() {
+            "behavior" => {
+                self.doc_kinds_seen += 1;
+                self.doc_kind = Some(DocumentKind::Behavior);
+            }
+            "interface" => {
+                self.doc_kinds_seen += 1;
+                self.doc_kind = Some(DocumentKind::Interface);
+            }
+            "tests" => {
+                self.doc_kinds_seen += 1;
+                self.doc_kind = Some(DocumentKind::Tests);
+            }
+            "expect failure" => self.has_expect_section = true,
+            _ if low == "sequence" || low.starts_with("sequence:") => {
+                self.cur_seq_label = heading
+                    .split_once(':')
+                    .map(|(_, r)| r.trim().to_string())
+                    .unwrap_or_default();
+                self.cur_seq_seed = None;
+            }
+            _ => {}
+        }
+        self.section = low;
+        self.section_raw = heading.to_string();
+    }
+
+    fn handle_h3(&mut self, sig: &str, line_no: usize) {
+        self.body.reset();
+        let Some((fn_name, parameters, return_type, errs)) = parse_function_signature(sig) else {
+            self.err(
+                format!("malformed function signature '{sig}'"),
+                Some(line_no),
+                None,
+            );
+            return;
+        };
+        for msg in errs {
+            self.err(msg, Some(line_no), Some(&fn_name));
+        }
+        self.functions.push(SpecFunction {
+            name: fn_name,
+            parameters,
+            return_type,
+            line: line_no,
+            contracts: Vec::new(),
+            examples: None,
+            cases: Vec::new(),
+            scenarios: Vec::new(),
+            fuzz: Vec::new(),
+            simulate: Vec::new(),
+        });
+    }
+
+    fn dispatch_line(&mut self, stripped: &str, line_no: usize) {
+        match self.section.as_str() {
+            "header" => self.description_lines.push(stripped.to_string()),
+            "permissions" => {
+                if let Err(msg) = parse_permissions_line(&mut self.perms, stripped) {
+                    self.err(msg, Some(line_no), None);
+                }
+            }
+            "constants" if stripped.starts_with("- ") => {
+                match parse_constant_bullet(stripped, line_no) {
+                    Ok(c) if !self.seen_constants.insert(c.name.clone()) => {
+                        self.err(
+                            format!("duplicate constant '{}'", c.name),
+                            Some(line_no),
+                            None,
+                        );
+                    }
+                    Ok(c) => self.constants.push(c),
+                    Err(msg) => self.err(msg, Some(line_no), None),
+                }
+            }
+            "invariants" if stripped.starts_with("- ") => {
+                match parse_invariant_bullet(stripped, line_no) {
+                    Ok(inv) => self.invariants.push(inv),
+                    Err(msg) => self.err(msg, Some(line_no), None),
+                }
+            }
+            "limits" => {
+                if let Err(msg) = parse_limits_line(&mut self.limits, stripped) {
+                    self.err(msg, Some(line_no), None);
+                }
+            }
+            "bindings" => {
+                if let Some(b) = parse_binding_bullet(stripped, line_no) {
+                    self.bindings.push(b);
+                }
+            }
+            "expect failure" => {
+                if let Some((key, val)) =
+                    stripped.strip_prefix("- ").and_then(|s| s.split_once(':'))
+                {
+                    let clean = unwrap_backticks(val)
+                        .unwrap_or_else(|| val.trim())
+                        .to_string();
+                    match key.trim().to_ascii_lowercase().as_str() {
+                        "stage" => self.expect_stage = Some(clean),
+                        "contains" => self.expect_contains = Some(clean),
+                        _ => {}
+                    }
+                }
+            }
+            "state machine" | "states" => self.body.parse_fsm_directive(stripped),
+            "behavior" | "interface" | "tests" => {
+                if let Some(func) = self.functions.last_mut()
+                    && let Some(msg) = self.body.parse_function_body_line(func, stripped, line_no)
+                {
+                    let target = func.name.clone();
+                    self.err(msg, Some(line_no), Some(&target));
+                }
+            }
+            "dependencies" => {
+                self.profile_sections
+                    .entry(self.section_raw.clone())
+                    .or_default()
+                    .push(stripped.to_string());
+            }
+            _ if self.section == "sequence" || self.section.starts_with("sequence:") => {
+                if let Some(rest) = stripped.strip_prefix("- Seed:")
+                    && let Ok(seed) = rest.trim().parse::<u64>()
+                {
+                    self.cur_seq_seed = Some(seed);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn finalize(&mut self) {
+        if self.h1_count == 0 || self.name.is_empty() {
+            self.err("missing top-level '# <name>' heading", Some(1), None);
+        }
+        if self.doc_kinds_seen > 1 {
+            self.err(
+                "document must contain at most one of '## Behavior', '## Interface', or '## Tests'",
+                None,
+                None,
+            );
+        }
+        if self.has_expect_section && self.expect_stage.is_none() {
+            self.err(
+                "'## Expect Failure' must specify '- Stage: `<stage>`'",
+                None,
+                None,
+            );
+        }
+        let missing: Vec<(String, usize)> = self
+            .functions
+            .iter()
+            .flat_map(|f| {
+                f.fuzz
+                    .iter()
+                    .filter(|fz| fz.properties.is_empty())
+                    .map(move |_| (f.name.clone(), f.line))
+            })
+            .collect();
+        for (name, line) in missing {
+            self.err(
+                "Fuzz block must contain at least one property bullet",
+                Some(line),
+                Some(&name),
+            );
+        }
+    }
+}

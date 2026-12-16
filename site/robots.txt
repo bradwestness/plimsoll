@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://plimsoll.westness.cc/sitemap.xml

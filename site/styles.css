@@ -1,0 +1,715 @@
+/* Plimsoll — Skeuomorphic Maritime Ship's Bridge & Riveted Cargo Hull Theme */
+
+:root,
+[data-theme="dark"] {
+  /* Night Watch: Weathered Dark Teak Deck + Brushed Brass Bridge Rail + Painted Steel Hull */
+  --deck-top: #2c2219;
+  --deck-mid: #201812;
+  --deck-edge: #130e0a;
+  --deck-caulk: rgba(0, 0, 0, 0.34);
+  --deck-grain: rgba(255, 224, 180, 0.032);
+  --deck-lamp: rgba(255, 210, 145, 0.14);
+  --deck-text: #f3e9dc;
+  --deck-muted: #c8b6a2;
+
+  --brass-hi: #e8cc84;
+  --brass-mid: #be9443;
+  --brass-lo: #8a6725;
+  --brass-border: #5a4216;
+  --brass-ink: #1a1207;
+  --brass-muted: #382810;
+  --gauge-tick: rgba(26, 18, 7, 0.5);
+
+  --hull-hi: #1b344d;
+  --hull-mid: #122538;
+  --hull-lo: #0a1624;
+  --hull-ink: #f4f8fc;
+  --hull-muted: #b8cde0;
+  --hull-line: rgba(235, 200, 128, 0.42);
+  --hull-grid: rgba(160, 205, 245, 0.06);
+
+  --vermilion: #e05a2b;
+  --vermilion-hi: #f27a44;
+
+  --chart-bg: #152231;
+  --chart-bg-hi: #1a2a3c;
+  --chart-border: #2c435c;
+  --chart-grid: rgba(140, 195, 245, 0.065);
+  --chart-text: #eaf2fa;
+  --chart-muted: #a3bbd3;
+  --chart-accent: #f08952;
+  --chart-card-bg: rgba(9, 17, 27, 0.55);
+  --chart-card-border: rgba(232, 198, 126, 0.2);
+
+  --spec-bg: #1c2734;
+  --spec-header: #141d28;
+  --spec-border: #32475f;
+  --impl-bg: #0e2438;
+  --impl-header: #0a1b2c;
+  --impl-border: rgba(238, 130, 74, 0.36);
+
+  --cli-bg: #0a1420;
+  --cli-border: #273e57;
+  --tok-kw: #ff8e72;
+  --tok-ty: #84c5ff;
+  --tok-fn: #f6ce7a;
+  --tok-str: #b8e2c8;
+  --tok-num: #7cd4fd;
+  --tok-cm: #85a0bc;
+  --ok: #46cf93;
+
+  --sheet-shadow: 0 26px 56px rgba(0, 0, 0, 0.58), 0 6px 18px rgba(0, 0, 0, 0.36);
+}
+
+[data-theme="light"] {
+  /* Daylight Chartroom: Sun-Warmed Teak Deck + Polished Brass + Cream Nautical Chart */
+  --deck-top: #cda87d;
+  --deck-mid: #b89063;
+  --deck-edge: #966e44;
+  --deck-caulk: rgba(66, 40, 16, 0.2);
+  --deck-grain: rgba(255, 248, 232, 0.08);
+  --deck-lamp: rgba(255, 250, 234, 0.32);
+  --deck-text: #24180d;
+  --deck-muted: #4b3420;
+
+  --brass-hi: #f2da9a;
+  --brass-mid: #d3ab59;
+  --brass-lo: #a98134;
+  --brass-border: #7d5d21;
+  --brass-ink: #1e1508;
+  --brass-muted: #463214;
+  --gauge-tick: rgba(30, 21, 8, 0.45);
+
+  --hull-hi: #1d3c5c;
+  --hull-mid: #142c45;
+  --hull-lo: #0d1f33;
+  --hull-ink: #f7fafd;
+  --hull-muted: #cde0f2;
+  --hull-line: rgba(242, 212, 146, 0.5);
+  --hull-grid: rgba(255, 255, 255, 0.07);
+
+  --vermilion: #d44d20;
+  --vermilion-hi: #e86638;
+
+  --chart-bg: #faf5e8;
+  --chart-bg-hi: #fffcf3;
+  --chart-border: #d5c7aa;
+  --chart-grid: rgba(20, 62, 108, 0.06);
+  --chart-text: #162434;
+  --chart-muted: #465b70;
+  --chart-accent: #c4441a;
+  --chart-card-bg: rgba(255, 255, 255, 0.8);
+  --chart-card-border: rgba(20, 62, 108, 0.18);
+
+  --spec-bg: #fcf8ed;
+  --spec-header: #efe6d1;
+  --spec-border: #d2c3a4;
+  --impl-bg: #112942;
+  --impl-header: #0c1f33;
+  --impl-border: rgba(240, 128, 72, 0.42);
+
+  --cli-bg: #102032;
+  --cli-border: #253d57;
+  --tok-kw: #c6381c;
+  --tok-ty: #135799;
+  --tok-fn: #7c4a08;
+  --tok-str: #155c3c;
+  --tok-num: #135799;
+  --tok-cm: #5c7085;
+  --ok: #1d8a5b;
+
+  --sheet-shadow: 0 22px 46px rgba(56, 34, 14, 0.34), 0 4px 14px rgba(56, 34, 14, 0.2);
+}
+
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme]) {
+    --deck-top: #cda87d;
+    --deck-mid: #b89063;
+    --deck-edge: #966e44;
+    --deck-caulk: rgba(66, 40, 16, 0.2);
+    --deck-grain: rgba(255, 248, 232, 0.08);
+    --deck-lamp: rgba(255, 250, 234, 0.32);
+    --deck-text: #24180d;
+    --deck-muted: #4b3420;
+    --brass-hi: #f2da9a;
+    --brass-mid: #d3ab59;
+    --brass-lo: #a98134;
+    --brass-border: #7d5d21;
+    --brass-ink: #1e1508;
+    --brass-muted: #463214;
+    --chart-bg: #faf5e8;
+    --chart-bg-hi: #fffcf3;
+    --chart-border: #d5c7aa;
+    --chart-grid: rgba(20, 62, 108, 0.06);
+    --chart-text: #162434;
+    --chart-muted: #465b70;
+    --chart-accent: #c4441a;
+    --chart-card-bg: rgba(255, 255, 255, 0.8);
+    --chart-card-border: rgba(20, 62, 108, 0.18);
+    --spec-bg: #fcf8ed;
+    --spec-header: #efe6d1;
+    --spec-border: #d2c3a4;
+    --tok-kw: #c6381c;
+    --tok-ty: #135799;
+    --tok-fn: #7c4a08;
+    --tok-str: #155c3c;
+    --tok-num: #135799;
+    --tok-cm: #5c7085;
+    --sheet-shadow: 0 22px 46px rgba(56, 34, 14, 0.34), 0 4px 14px rgba(56, 34, 14, 0.2);
+  }
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  font-family: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  line-height: 1.6;
+  color: var(--chart-text);
+  /* Caulked teak ship deck planks */
+  background-color: var(--deck-mid);
+  background-image:
+    radial-gradient(ellipse 90% 45% at 50% 0%, var(--deck-lamp), transparent 72%),
+    repeating-linear-gradient(
+      90deg,
+      transparent 0px,
+      transparent 94px,
+      var(--deck-caulk) 94px,
+      var(--deck-caulk) 97px
+    ),
+    repeating-linear-gradient(
+      0deg,
+      var(--deck-grain) 0px,
+      var(--deck-grain) 2px,
+      transparent 2px,
+      transparent 7px
+    ),
+    linear-gradient(180deg, var(--deck-top), var(--deck-mid) 45%, var(--deck-edge));
+  background-attachment: fixed;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, Consolas, monospace;
+  font-size: 0.89em;
+}
+
+a { color: var(--chart-accent); text-decoration: none; }
+a:hover { text-decoration: underline; }
+
+.container {
+  max-width: 1060px;
+  margin: 0 auto;
+  padding: 0 22px;
+}
+
+/* Sticky Brushed-Brass Bridge Rail */
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  background: linear-gradient(180deg, var(--brass-hi), var(--brass-mid) 52%, var(--brass-lo));
+  border-bottom: 2px solid var(--brass-border);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.34);
+}
+
+.topbar-inner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 54px;
+  gap: 14px;
+}
+
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--brass-ink);
+  font-weight: 800;
+  font-size: 1.06rem;
+  letter-spacing: -0.01em;
+}
+.brand:hover { text-decoration: none; }
+
+.brand-tag {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid var(--brass-border);
+  background: rgba(255, 255, 255, 0.25);
+  color: var(--brass-ink);
+}
+
+.nav {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  font-size: 0.9rem;
+  font-weight: 600;
+}
+
+.nav a { color: var(--brass-muted); }
+.nav a:hover { color: var(--brass-ink); text-decoration: none; }
+
+.theme-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--brass-border);
+  background: rgba(255, 255, 255, 0.26);
+  color: var(--brass-ink);
+  cursor: pointer;
+}
+
+.icon-moon { display: none; }
+:root[data-theme="light"] .icon-sun { display: none; }
+:root[data-theme="light"] .icon-moon { display: block; }
+
+.gauge-ticks {
+  height: 8px;
+  background-image:
+    repeating-linear-gradient(90deg, var(--gauge-tick) 0 1px, transparent 1px 10px),
+    repeating-linear-gradient(90deg, var(--brass-ink) 0 1.5px, transparent 1.5px 50px);
+  background-size: 100% 4px, 100% 8px;
+  background-repeat: no-repeat;
+  background-position: bottom left;
+  opacity: 0.65;
+}
+
+.ship-deck {
+  position: relative;
+  overflow-x: clip;
+  padding-bottom: 36px;
+}
+
+/* Tactile Deck Props */
+.deck-prop {
+  position: fixed;
+  pointer-events: none;
+  z-index: 2;
+  opacity: 0.92;
+}
+.prop-dividers { top: 120px; left: 18px; transform: rotate(-7deg); }
+.prop-compass { bottom: 42px; right: 22px; transform: rotate(8deg); }
+
+@media (max-width: 1320px) {
+  .deck-prop { display: none; }
+}
+
+.deck-section {
+  position: relative;
+  z-index: 5;
+  padding: 36px 0 8px;
+}
+
+/* Riveted Painted Steel Cargo Hull Hero Plate */
+.hull-plate {
+  position: relative;
+  border-radius: 14px;
+  background:
+    linear-gradient(var(--hull-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--hull-grid) 1px, transparent 1px),
+    radial-gradient(circle at 50% 0%, rgba(255, 224, 170, 0.08), transparent 62%),
+    linear-gradient(165deg, var(--hull-hi), var(--hull-mid) 55%, var(--hull-lo));
+  background-size: 28px 28px, 28px 28px, 100% 100%, 100% 100%;
+  border: 2px solid var(--hull-line);
+  box-shadow: var(--sheet-shadow);
+  color: var(--hull-ink);
+  margin-top: 26px;
+}
+
+/* Ferris Cameo perched on top-right hull rail */
+.ferris-cameo {
+  position: absolute;
+  top: -78px;
+  right: 34px;
+  z-index: 12;
+  transition: transform 0.25s ease;
+}
+.ferris-cameo:hover {
+  transform: translateY(-6px) rotate(-2deg);
+}
+
+/* Corner Rivets */
+.rivet {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 32%, #f7e4a8, #b88c3a 60%, #594012);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.6), 0 2px 4px rgba(0, 0, 0, 0.55);
+  z-index: 6;
+}
+.rivet-tl { top: 14px; left: 14px; }
+.rivet-tr { top: 14px; right: 14px; }
+.rivet-bl { bottom: 14px; left: 14px; }
+.rivet-br { bottom: 14px; right: 14px; }
+
+.hull-frame {
+  margin: 12px;
+  border: 1px solid rgba(240, 212, 148, 0.25);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.hero-inner {
+  text-align: center;
+  padding: 44px 28px 34px;
+  max-width: 780px;
+  margin: 0 auto;
+}
+
+.porthole-mount {
+  display: inline-flex;
+  margin-bottom: 18px;
+}
+
+.hero-logo {
+  display: block;
+  border-radius: 22px;
+  object-fit: cover;
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.55), 0 4px 10px rgba(0, 0, 0, 0.35);
+}
+
+.hero-kicker {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.77rem;
+  letter-spacing: 0.09em;
+  text-transform: uppercase;
+  color: #f3bd69;
+  margin: 0 0 10px;
+}
+
+.hull-plate h1 {
+  margin: 0 0 10px;
+  font-size: clamp(2rem, 4.2vw, 3.05rem);
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+
+.epigraph {
+  font-style: italic;
+  color: #f7c598;
+  font-size: 1.1rem;
+  margin: 0 0 16px;
+}
+
+.subtitle {
+  margin: 0 auto 26px;
+  color: var(--hull-muted);
+  max-width: 650px;
+  font-size: 1.01rem;
+}
+
+.subtitle a { color: #f6c478; text-decoration: underline; }
+
+.install-box {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(6, 13, 22, 0.78);
+  color: #f0f5fa;
+  border: 1px solid rgba(240, 212, 148, 0.32);
+  border-radius: 10px;
+  padding: 10px 15px;
+  margin-bottom: 24px;
+}
+
+.install-prompt { color: var(--vermilion-hi); font-family: ui-monospace, Menlo, monospace; font-weight: 700; }
+
+.copy-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  border: 0;
+  color: #a6bdd4;
+  cursor: pointer;
+  padding: 4px;
+}
+.copy-btn:hover { color: #ffffff; }
+.copy-btn .icon-check { display: none; color: var(--ok); }
+.copy-btn.copied .icon-copy { display: none; }
+.copy-btn.copied .icon-check { display: block; }
+
+.cta-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 12px;
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: 8px;
+  font-weight: 700;
+  font-size: 0.93rem;
+}
+.btn:hover { text-decoration: none; }
+
+.btn-vermilion {
+  background: linear-gradient(180deg, var(--vermilion-hi), var(--vermilion));
+  color: #ffffff;
+  border: 1px solid #ff9d6c;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.32);
+}
+.btn-vermilion:hover { filter: brightness(1.07); }
+
+.btn-steel {
+  background: rgba(255, 255, 255, 0.08);
+  color: #f0f5fa;
+  border: 1px solid rgba(240, 212, 148, 0.35);
+}
+.btn-steel:hover { background: rgba(255, 255, 255, 0.15); }
+
+.waterline-bar {
+  height: 7px;
+  background: linear-gradient(90deg, #b83b16, var(--vermilion) 25%, var(--vermilion-hi) 50%, var(--vermilion) 75%, #b83b16);
+}
+
+.title-block {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  background: rgba(6, 13, 22, 0.5);
+}
+
+.tb-cell {
+  padding: 14px 18px;
+  border-right: 1px solid rgba(240, 212, 148, 0.22);
+}
+.tb-cell:last-child { border-right: 0; }
+
+.tb-label {
+  display: block;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.69rem;
+  text-transform: uppercase;
+  letter-spacing: 0.09em;
+  color: #f0c271;
+}
+
+.tb-value {
+  font-weight: 700;
+  font-size: 0.91rem;
+  color: #f4f8fc;
+}
+
+/* Pinned Nautical Chart Sheets */
+.chart-sheet {
+  position: relative;
+  border-radius: 12px;
+  padding: 36px 34px;
+  background:
+    linear-gradient(var(--chart-grid) 1px, transparent 1px),
+    linear-gradient(90deg, var(--chart-grid) 1px, transparent 1px),
+    linear-gradient(180deg, var(--chart-bg-hi), var(--chart-bg));
+  background-size: 24px 24px, 24px 24px, 100% 100%;
+  border: 1px solid var(--chart-border);
+  box-shadow: var(--sheet-shadow);
+  color: var(--chart-text);
+}
+
+/* Brass Map-Weight Pins */
+.pin {
+  position: absolute;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #fff0bc, #c9973b 62%, #6d4d15);
+  box-shadow: 0 3px 6px rgba(0, 0, 0, 0.4);
+}
+.pin-tl { top: 14px; left: 14px; }
+.pin-tr { top: 14px; right: 14px; }
+.pin-bl { bottom: 14px; left: 14px; }
+.pin-br { bottom: 14px; right: 14px; }
+
+.sheet-code {
+  display: inline-block;
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--chart-accent);
+  margin-bottom: 6px;
+}
+
+.sheet-code-deck { color: #f6c478; }
+
+.chart-sheet h2, .deck-heading {
+  margin: 0 0 10px;
+  font-size: 1.75rem;
+  letter-spacing: -0.015em;
+}
+
+.deck-heading {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--deck-text);
+}
+
+.section-lead {
+  margin: 0 0 26px;
+  color: var(--chart-muted);
+  max-width: 720px;
+}
+
+.deck-lead {
+  margin: 0 0 22px;
+  color: var(--deck-muted);
+  max-width: 720px;
+}
+.deck-lead a { color: #f7c578; text-decoration: underline; }
+
+.grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 18px;
+}
+
+.card {
+  background: var(--chart-card-bg);
+  border: 1px solid var(--chart-card-border);
+  border-radius: 10px;
+  padding: 20px;
+}
+
+.card-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 9px;
+}
+
+.card-icon { color: var(--chart-accent); flex-shrink: 0; }
+.card h3 { margin: 0; font-size: 1.01rem; }
+.card p { margin: 0; color: var(--chart-muted); font-size: 0.92rem; }
+
+.split-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 20px;
+}
+
+.code-panel {
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: var(--sheet-shadow);
+}
+
+.spec-sheet {
+  background: var(--spec-bg);
+  border: 1px solid var(--spec-border);
+}
+
+.impl-sheet {
+  background: var(--impl-bg);
+  border: 1px solid var(--impl-border);
+  color: #edf3f9;
+}
+
+.code-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid rgba(140, 175, 210, 0.22);
+}
+
+.spec-sheet .code-label { background: var(--spec-header); }
+.impl-sheet .code-label { background: var(--impl-header); }
+
+.file-title { font-family: ui-monospace, Menlo, monospace; font-weight: 700; font-size: 0.86rem; }
+
+.stamp {
+  font-family: ui-monospace, Menlo, monospace;
+  font-size: 0.71rem;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+}
+
+.stamp-review { background: rgba(224, 90, 43, 0.16); color: var(--chart-accent); }
+.stamp-proved { background: rgba(70, 207, 147, 0.16); color: #54dfa2; }
+
+.code-block {
+  margin: 0;
+  padding: 18px;
+  overflow-x: auto;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.85rem;
+  line-height: 1.56;
+}
+
+.impl-sheet .code-block, .cli-slate {
+  background: var(--cli-bg);
+  color: #e8eff7;
+  border-radius: 8px;
+}
+
+.impl-sheet .code-block { border-radius: 0; }
+.cli-slate { border: 1px solid var(--cli-border); }
+
+.tok-kw { color: var(--tok-kw); font-weight: 600; }
+.tok-ty { color: var(--tok-ty); }
+.tok-fn { color: var(--tok-fn); }
+.tok-str { color: var(--tok-str); }
+.tok-num { color: var(--tok-num); }
+.tok-cm { color: var(--tok-cm); }
+
+.impl-sheet .tok-kw, .cli-slate .tok-kw { color: #ff9275; }
+.impl-sheet .tok-ty, .cli-slate .tok-ty { color: #84c5ff; }
+.impl-sheet .tok-fn, .cli-slate .tok-fn { color: #f6ce7a; }
+.impl-sheet .tok-num, .cli-slate .tok-num { color: #7cd4fd; }
+.impl-sheet .tok-cm, .cli-slate .tok-cm { color: #87a2be; }
+
+.callout-note {
+  margin-top: 22px;
+  padding: 16px 18px;
+  border-left: 4px solid var(--vermilion);
+  border-radius: 0 8px 8px 0;
+  background: var(--chart-card-bg);
+  color: var(--chart-muted);
+  font-size: 0.93rem;
+}
+.callout-note p { margin: 0; }
+
+.footer {
+  position: relative;
+  z-index: 5;
+  margin-top: 28px;
+  padding: 24px 0 36px;
+  color: var(--deck-muted);
+  font-size: 0.88rem;
+}
+.footer a { color: var(--deck-text); text-decoration: underline; }
+
+.footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+@media (max-width: 900px) {
+  .grid { grid-template-columns: repeat(2, 1fr); }
+  .split-grid { grid-template-columns: 1fr; }
+  .title-block { grid-template-columns: repeat(2, 1fr); }
+  .ferris-cameo { right: 16px; transform: scale(0.86); transform-origin: bottom right; }
+}
+
+@media (max-width: 600px) {
+  .grid { grid-template-columns: 1fr; }
+  .title-block { grid-template-columns: 1fr; }
+  .chart-sheet { padding: 24px 18px; }
+  .nav { gap: 10px; font-size: 0.82rem; }
+  .ferris-cameo { display: none; }
+}

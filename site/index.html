@@ -1,0 +1,514 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark light" />
+  <title>Plimsoll — Spec-Driven Formal Verification for Rust</title>
+  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.1) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://plimsoll.westness.cc/" />
+  <meta name="theme-color" content="#102030" media="(prefers-color-scheme: dark)" />
+  <meta name="theme-color" content="#c59c6c" media="(prefers-color-scheme: light)" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Plimsoll" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Plimsoll — Spec-Driven Formal Verification for Rust" />
+  <meta property="og:description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md) specs, capability confinement, panic-freedom, and Z3 formal proofs for stable Rust." />
+  <meta property="og:url" content="https://plimsoll.westness.cc/" />
+  <meta property="og:image" content="https://plimsoll.westness.cc/assets/logo.png" />
+
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "Plimsoll",
+    "url": "https://plimsoll.westness.cc/",
+    "codeRepository": "https://github.com/bradwestness/plimsoll",
+    "programmingLanguage": "Rust",
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.1) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
+    "author": {
+      "@type": "Person",
+      "name": "Brad Westness",
+      "url": "https://brad.westness.cc/about/"
+    }
+  }
+  </script>
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("theme");
+        if (saved === "light" || saved === "dark") {
+          document.documentElement.setAttribute("data-theme", saved);
+        }
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <!-- Sticky Brushed-Brass Ship's Bridge Rail & Fathom Gauge -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Plimsoll" width="32" height="32" style="border-radius: 7px;" />
+        <span class="brand-text">Plimsoll</span>
+        <span class="brand-tag">LL-01</span>
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="https://docs.rs/plimsoll">Docs.rs</a>
+        <a href="https://github.com/bradwestness/plimsoll/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis">mini-redis</a>
+        <a href="https://crates.io/crates/plimsoll">Crates.io</a>
+        <a href="https://github.com/bradwestness/plimsoll">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle bridge watch lighting" title="Toggle Night Watch / Daylight Chartroom">
+          <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </nav>
+    </div>
+    <div class="gauge-ticks" aria-hidden="true"></div>
+  </header>
+
+  <main class="ship-deck">
+    <!-- Left Deck Prop: Brass Maritime Navigation Dividers (hidden on narrow screens) -->
+    <div class="deck-prop prop-dividers" aria-hidden="true">
+      <svg viewBox="0 0 96 340" width="96" height="340" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="brassShadow" x="-30%" y="-10%" width="170%" height="125%">
+            <feDropShadow dx="6" dy="10" stdDeviation="5" flood-color="#000000" flood-opacity="0.45"/>
+          </filter>
+          <linearGradient id="brassLeg" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#f5db97"/>
+            <stop offset="50%" stop-color="#c69842"/>
+            <stop offset="100%" stop-color="#7c5b20"/>
+          </linearGradient>
+          <linearGradient id="steelPoint" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0%" stop-color="#e5edf5"/>
+            <stop offset="100%" stop-color="#77899d"/>
+          </linearGradient>
+        </defs>
+        <g filter="url(#brassShadow)">
+          <!-- Top handle loop -->
+          <circle cx="48" cy="26" r="14" fill="none" stroke="url(#brassLeg)" stroke-width="6"/>
+          <!-- Pivot hinge disc -->
+          <circle cx="48" cy="56" r="16" fill="url(#brassLeg)" stroke="#5c4316" stroke-width="2"/>
+          <circle cx="48" cy="56" r="5" fill="#5c4316"/>
+          <!-- Left & right brass legs -->
+          <polygon points="36,68 46,68 26,265 18,265" fill="url(#brassLeg)"/>
+          <polygon points="50,68 60,68 78,265 70,265" fill="url(#brassLeg)"/>
+          <!-- Steel needle tips -->
+          <polygon points="18,265 26,265 19,324" fill="url(#steelPoint)"/>
+          <polygon points="70,265 78,265 77,324" fill="url(#steelPoint)"/>
+          <!-- Cross tension arc -->
+          <path d="M 30 142 Q 48 154 66 142" fill="none" stroke="url(#brassLeg)" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="48" cy="148" r="4.5" fill="#f5db97" stroke="#5c4316" stroke-width="1.4"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- Right Deck Prop: Brass Ship's Compass Rose -->
+    <div class="deck-prop prop-compass" aria-hidden="true">
+      <svg viewBox="0 0 160 160" width="160" height="160" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <filter id="compShadow" x="-20%" y="-20%" width="145%" height="145%">
+            <feDropShadow dx="5" dy="9" stdDeviation="6" flood-color="#000000" flood-opacity="0.45"/>
+          </filter>
+          <linearGradient id="compRim" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#f6df9e"/>
+            <stop offset="50%" stop-color="#c39540"/>
+            <stop offset="100%" stop-color="#6e4f19"/>
+          </linearGradient>
+        </defs>
+        <g filter="url(#compShadow)">
+          <circle cx="80" cy="80" r="68" fill="#102031" stroke="url(#compRim)" stroke-width="9"/>
+          <circle cx="80" cy="80" r="58" fill="none" stroke="#d5b368" stroke-opacity="0.45" stroke-width="1.5" stroke-dasharray="3 4"/>
+          <!-- Cardinal needle -->
+          <polygon points="80,26 89,80 80,72 71,80" fill="#e86234"/>
+          <polygon points="80,134 89,80 80,88 71,80" fill="#dbe6f2"/>
+          <polygon points="26,80 80,71 72,80 80,89" fill="#8fb0cf" fill-opacity="0.7"/>
+          <polygon points="134,80 80,71 88,80 80,89" fill="#8fb0cf" fill-opacity="0.7"/>
+          <circle cx="80" cy="80" r="7" fill="url(#compRim)" stroke="#4c3610" stroke-width="1.5"/>
+        </g>
+      </svg>
+    </div>
+
+    <!-- PLATE 1: Riveted Steel Cargo Hull Bulkhead Hero -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="hull-plate hero-plate">
+          <span class="rivet rivet-tl" aria-hidden="true"></span>
+          <span class="rivet rivet-tr" aria-hidden="true"></span>
+          <span class="rivet rivet-bl" aria-hidden="true"></span>
+          <span class="rivet rivet-br" aria-hidden="true"></span>
+
+          <!-- Playful Rust Crab (Ferris) Captain Cameo peeking over the starboard hull edge -->
+          <div class="ferris-cameo" title="Ahoy! Chief Safety Inspector checking the Plimsoll load line.">
+            <svg viewBox="0 0 180 135" width="156" height="117" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rust crab captain peeking over the ship's hull checking the Plimsoll load line">
+              <defs>
+                <filter id="crabShadow" x="-15%" y="-15%" width="135%" height="135%">
+                  <feDropShadow dx="0" dy="5" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.42"/>
+                </filter>
+                <linearGradient id="crabShell" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#f47b42"/>
+                  <stop offset="60%" stop-color="#dd5324"/>
+                  <stop offset="100%" stop-color="#b53b16"/>
+                </linearGradient>
+              </defs>
+              <g filter="url(#crabShadow)">
+                <!-- Back legs peeking over hull edge -->
+                <path d="M 32 104 Q 16 96 14 114" fill="none" stroke="#c9461d" stroke-width="8" stroke-linecap="round"/>
+                <path d="M 148 104 Q 164 96 166 114" fill="none" stroke="#c9461d" stroke-width="8" stroke-linecap="round"/>
+                <!-- Crab carapace body -->
+                <path d="M 32 112 C 30 66 56 46 90 46 C 124 46 150 66 148 112 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.5"/>
+                <!-- Subtle spiny Ferris scallops along upper shell -->
+                <path d="M 42 74 L 34 64 L 50 62 M 138 74 L 146 64 L 130 62" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2" stroke-linejoin="round"/>
+                <!-- Tiny white Maritime Captain's Cap -->
+                <path d="M 60 52 C 62 34 76 28 90 28 C 104 28 118 34 120 52 Z" fill="#f7f9fc" stroke="#22354a" stroke-width="2"/>
+                <!-- Dark navy cap band + gold anchor pip -->
+                <rect x="61" y="45" width="58" height="9" rx="3" fill="#14263a"/>
+                <circle cx="90" cy="49.5" r="3" fill="#f2cc73"/>
+                <!-- Cap visor brim -->
+                <path d="M 62 54 Q 90 61 118 54 L 114 58 Q 90 64 66 58 Z" fill="#0d1a29"/>
+                <!-- Expressive eyes -->
+                <circle cx="71" cy="78" r="10.5" fill="#ffffff" stroke="#8c2b0e" stroke-width="2"/>
+                <circle cx="109" cy="78" r="10.5" fill="#ffffff" stroke="#8c2b0e" stroke-width="2"/>
+                <circle cx="73" cy="79" r="5.2" fill="#101c28"/>
+                <circle cx="107" cy="79" r="5.2" fill="#101c28"/>
+                <circle cx="75" cy="76.5" r="1.8" fill="#ffffff"/>
+                <circle cx="109" cy="76.5" r="1.8" fill="#ffffff"/>
+                <!-- Friendly smile -->
+                <path d="M 79 94 Q 90 102 101 94" fill="none" stroke="#5b1b08" stroke-width="2.6" stroke-linecap="round"/>
+                <!-- Left claw resting on the hull rail -->
+                <path d="M 22 98 C 12 84 22 72 34 80 L 29 88 L 40 86 C 42 98 32 108 22 98 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.2"/>
+                <!-- Right claw holding a tiny brass Plimsoll inspection glass -->
+                <path d="M 158 98 C 168 84 158 72 146 80 L 151 88 L 140 86 C 138 98 148 108 158 98 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.2"/>
+                <!-- Brass magnifying lens -->
+                <line x1="152" y1="86" x2="158" y2="72" stroke="#c89a42" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="163" cy="61" r="11" fill="#8dd3ff" fill-opacity="0.32" stroke="#e8c474" stroke-width="3"/>
+                <path d="M 158 56 Q 162 53 166 56" fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.8" stroke-linecap="round"/>
+              </g>
+            </svg>
+          </div>
+
+          <div class="hull-frame">
+            <div class="hero-inner">
+              <div class="porthole-mount">
+                <img class="hero-logo" src="assets/logo.png" onerror="this.src='assets/plimsoll.svg'" alt="Plimsoll P-Monogram Load-Line Logo" width="124" height="124" />
+              </div>
+              <p class="hero-kicker">VerifiedMark (Rust Profile) &middot; Stable Rust &middot; Z3 Formal Proofs</p>
+              <h1>Spec-driven formal verification for Rust</h1>
+              <p class="epigraph">&ldquo;Keep your Cargo above the Plimsoll line.&rdquo;</p>
+              <p class="subtitle">
+                Humans review concise <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>*.rs.v.md</code>) specs
+                declaring capabilities, contracts, panic-freedom, Mermaid state machines, and examples. Implementations live in plain,
+                zero-dependency <code>#![no_std]</code> Rust modules, and <strong>Plimsoll + Z3</strong> verify every rule mechanically on 100% stable Rust.
+              </p>
+
+              <div class="install-box">
+                <span class="install-prompt" aria-hidden="true">$</span>
+                <code id="install-cmd">cargo install cargo-plimsoll</code>
+                <button id="copy-install" class="copy-btn" type="button" aria-label="Copy install command" title="Copy install command">
+                  <svg class="icon-copy" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  <svg class="icon-check" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                </button>
+              </div>
+
+              <div class="cta-row">
+                <a class="btn btn-vermilion" href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis">
+                  <span>Explore mini-redis Example</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                </a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll/wiki/Spec-Format">Rust Profile Spec</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll">View on GitHub</a>
+              </div>
+            </div>
+
+            <!-- Vermilion Plimsoll Waterline Divider -->
+            <div class="waterline-bar" aria-hidden="true"></div>
+
+            <!-- Lloyd's Maritime Registration Title Block -->
+            <div class="title-block" aria-label="Vessel specifications">
+              <div class="tb-cell">
+                <span class="tb-label">Toolchain</span>
+                <span class="tb-value">100% Stable Rust (Ed. 2024)</span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Profile</span>
+                <span class="tb-value">verifiedmark-rust/0.1</span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Core Runtime Deps</span>
+                <span class="tb-value">Zero (#![no_std])</span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Safety Gate</span>
+                <span class="tb-value">forbid(unsafe) &middot; Panic-Free</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART 2: Pinned Maritime Nautical Chart — Architecture -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="chart-sheet">
+          <span class="pin pin-tl" aria-hidden="true"></span>
+          <span class="pin pin-tr" aria-hidden="true"></span>
+          <span class="pin pin-bl" aria-hidden="true"></span>
+          <span class="pin pin-br" aria-hidden="true"></span>
+
+          <div class="sheet-header">
+            <span class="sheet-code">CHART N-01 // WATERTIGHT BULKHEADS</span>
+            <h2>Built for Idiomatic Stable Rust</h2>
+            <p class="section-lead">
+              Keep everyday Rust crates (Tokio, Axum, SQLx, Reqwest) in thin human-reviewed server shells while
+              business logic lives in zero-dependency <code>#![no_std]</code> verified crates—no framework attributes required.
+            </p>
+          </div>
+
+          <div class="grid">
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+                <h3>Z3-Proved Pure Cores</h3>
+              </div>
+              <p>
+                Lowers stable Rust via <code>syn</code> to SMT-LIB2 and discharges proofs in <strong>Z3</strong>:
+                <code>i8..i128</code>, <code>u8..u128</code>, <code>Option&lt;T&gt;</code>, <code>Result&lt;T, E&gt;</code>,
+                explicit <code>.checked_*</code> / <code>.saturating_*</code> / <code>.clamp()</code> / <code>.unsigned_abs()</code>,
+                and <code>&amp;mut</code> invariants with <code>old(...)</code>.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                <h3>Proven Panic-Freedom</h3>
+              </div>
+              <p>
+                With <code>Panic: forbid</code> (default), every reachable <code>.unwrap()</code>,
+                <code>.expect()</code>, <code>.clamp(lo, hi)</code>, division, shift overflow, and <code>panic!()</code>
+                becomes a path-sensitive Z3 proof obligation.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+                <h3>Capability Confinement</h3>
+              </div>
+              <p>
+                Statically forbids <code>unsafe</code>, ambient <code>std::{fs,net,io,env,process,time}</code>,
+                interior-mutable statics, and non-deterministic default <code>HashMap</code> (<code>RandomState</code>)—even
+                if <code>#[allow(...)]</code> is added.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>
+                <h3>Mermaid <code>stateDiagram-v2</code> FSMs</h3>
+              </div>
+              <p>
+                Verify closed-world protocol state machines directly against idiomatic Rust
+                <code>fn(State, Event) -&gt; Option&lt;State&gt;</code> and <code>Result&lt;State, E&gt;</code>
+                transitions with enum-decoded counterexamples.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3z"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>
+                <h3>Zero-Bloat <code>cargo test</code> Tables</h3>
+              </div>
+              <p>
+                Add <code>plimsoll</code> strictly under <code>[dev-dependencies]</code>: <code>plimsoll::spec_tests!</code>
+                compiles Markdown example tables into native <code>#[test]</code> functions while <code>.gitattributes</code>
+                collapses verified core crates in PR diffs.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <h3>Proof Cache &amp; MCP Oracle</h3>
+              </div>
+              <p>
+                SHA-256 content-addressed proofs persist in <code>.plimsoll-cache/</code>,
+                <code>cargo plimsoll verify --json</code> emits canonical <code>verifiedmark-report/0.1</code>,
+                and <code>cargo plimsoll mcp</code> exposes a live agent verification oracle.
+              </p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART 3: Side-by-Side Manifest Spec & Hull Implementation -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="spread-header">
+          <span class="sheet-code sheet-code-deck">CHART N-02 // MINI-REDIS EXAMPLE</span>
+          <h2 class="deck-heading">
+            <span>Human Spec</span>
+            <svg class="heading-arrow" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <span>Zero-Dep Rust Core</span>
+          </h2>
+          <p class="deck-lead">
+            From <a href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis"><code>examples/mini-redis</code></a>:
+            review <code>frame.rs.v.md</code>; pair it with plain, zero-dependency <code>#![no_std]</code> Rust in <code>frame.rs</code>.
+          </p>
+        </div>
+
+        <div class="split-grid">
+          <div class="code-panel spec-sheet">
+            <div class="code-label">
+              <span class="file-title">frame.rs.v.md</span>
+              <span class="stamp stamp-review">Human Reviewed</span>
+            </div>
+            <pre class="code-block"><code><span class="tok-kw"># mini_redis/frame</span>
+
+<span class="tok-ty">## Permissions</span>
+- Only: <span class="tok-str">`pure`</span>
+
+<span class="tok-ty">## Constants</span>
+- <span class="tok-str">`MAX_BULK_LEN = 536870912`</span>
+
+<span class="tok-ty">## Limits</span>
+- Overflow: checked
+- Panic: forbid
+
+<span class="tok-ty">## Behavior</span>
+
+<span class="tok-fn">### `validate_bulk_len(declared_len: i64) -&gt; Option&lt;u64&gt;`</span>
+
+- When <span class="tok-str">`declared_len &lt; 0`</span>, returns <span class="tok-str">`result == None`</span>
+- When <span class="tok-str">`declared_len &gt; MAX_BULK_LEN`</span>, returns <span class="tok-str">`result == None`</span>
+- When <span class="tok-str">`0 &lt;= declared_len &lt;= MAX_BULK_LEN`</span>, returns <span class="tok-str">`result == Some(declared_len)`</span>
+
+| declared_len | returns |
+| --- | --- |
+| -1 | None |
+| 1024 | Some(1024) |
+| 536870913 | None |</code></pre>
+          </div>
+
+          <div class="code-panel impl-sheet">
+            <div class="code-label">
+              <span class="file-title">frame.rs</span>
+              <span class="stamp stamp-proved">Z3 Proved &middot; #![no_std]</span>
+            </div>
+            <pre class="code-block"><code><span class="tok-cm">//! Zero runtime deps. Plain idiomatic Rust.</span>
+
+<span class="tok-kw">pub fn</span> <span class="tok-fn">validate_bulk_len</span>(declared_len: <span class="tok-ty">i64</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">u64</span>&gt; {
+    <span class="tok-kw">if</span> (<span class="tok-num">0</span>..=<span class="tok-num">536_870_912</span>).<span class="tok-fn">contains</span>(&amp;declared_len) {
+        <span class="tok-ty">Some</span>(declared_len.<span class="tok-fn">unsigned_abs</span>())
+    } <span class="tok-kw">else</span> {
+        <span class="tok-ty">None</span>
+    }
+}</code></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART 4: Captain's Logbook Quickstart -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="chart-sheet quickstart-sheet">
+          <span class="pin pin-tl" aria-hidden="true"></span>
+          <span class="pin pin-tr" aria-hidden="true"></span>
+          <span class="pin pin-bl" aria-hidden="true"></span>
+          <span class="pin pin-br" aria-hidden="true"></span>
+
+          <div class="sheet-header">
+            <span class="sheet-code">CHART N-03 // DECK WORKFLOW</span>
+            <h2>Get Started with <code>cargo plimsoll</code></h2>
+            <p class="section-lead">
+              Bootstrap any Rust workspace in seconds and run static capability checks, disk-cached Z3 proofs,
+              and Mermaid FSM verification locally or in CI.
+            </p>
+          </div>
+
+          <pre class="code-block cli-slate"><code><span class="tok-cm"># Install the Cargo subcommand</span>
+cargo install cargo-plimsoll
+
+<span class="tok-cm"># Verify local Z3 detection</span>
+cargo plimsoll setup
+
+<span class="tok-cm"># Bootstrap .gitattributes and a starter src/verified/quota.{rs.v.md,rs} slice</span>
+cargo plimsoll init --sample
+
+<span class="tok-cm"># Run capability checks, Z3 formal proofs, and Mermaid FSM verification</span>
+cargo plimsoll verify ./crates
+
+<span class="tok-cm"># Emit canonical verifiedmark-report/0.1 JSON for CI or coding agents</span>
+cargo plimsoll verify ./crates --json</code></pre>
+
+          <aside class="callout-note">
+            <p>
+              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>verifiedmark-rust/0.1</code>):</strong>
+              Plimsoll shares its open specification standard with
+              <a href="https://floorplan.westness.cc/"><strong>Floorplan</strong></a> (.NET / C#) and
+              <a href="https://terrane.westness.cc/"><strong>Terrane</strong></a> (WebAssembly).
+            </p>
+          </aside>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
+      <span>
+        <a href="https://docs.rs/plimsoll">Docs.rs</a> &middot;
+        <a href="https://github.com/bradwestness/plimsoll/wiki">Wiki</a> &middot;
+        <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> &middot;
+        <a href="https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md">Changelog</a> &middot;
+        <a href="https://github.com/bradwestness/plimsoll">GitHub</a>
+      </span>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      var THEME_KEY = "theme";
+      var root = document.documentElement;
+      var btn = document.getElementById("theme-toggle");
+      var mq = window.matchMedia("(prefers-color-scheme: light)");
+      var getSystem = function () { return mq.matches ? "light" : "dark"; };
+      var getEffective = function () { return root.getAttribute("data-theme") || getSystem(); };
+      if (btn) {
+        btn.addEventListener("click", function () {
+          var target = getEffective() === "dark" ? "light" : "dark";
+          if (target === getSystem()) {
+            root.removeAttribute("data-theme");
+            try { localStorage.removeItem(THEME_KEY); } catch (e) {}
+          } else {
+            root.setAttribute("data-theme", target);
+            try { localStorage.setItem(THEME_KEY, target); } catch (e) {}
+          }
+        });
+      }
+      var copyBtn = document.getElementById("copy-install");
+      var installCmd = document.getElementById("install-cmd");
+      if (copyBtn && installCmd && navigator.clipboard) {
+        copyBtn.addEventListener("click", function () {
+          navigator.clipboard.writeText(installCmd.textContent || "").then(function () {
+            copyBtn.classList.add("copied");
+            setTimeout(function () { copyBtn.classList.remove("copied"); }, 1600);
+          }).catch(function () {});
+        });
+      }
+    })();
+  </script>
+</body>
+</html>

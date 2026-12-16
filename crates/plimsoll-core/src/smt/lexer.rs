@@ -1,0 +1,155 @@
+//! Tokenizer for VerifiedMark contract expressions (`SPEC.md` §6.3).
+
+/// Lexical token in a VerifiedMark contract expression.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Token {
+    /// Decimal or `0x` hex integer literal.
+    Int(i128),
+    /// Identifier or `::`-qualified path (`x`, `VesselState::Berthed`, `Some`).
+    Ident(String),
+    /// `(`
+    LParen,
+    /// `)`
+    RParen,
+    /// `,`
+    Comma,
+    /// `.`
+    Dot,
+    /// `!`
+    Bang,
+    /// `+`
+    Plus,
+    /// `-`
+    Minus,
+    /// `*`
+    Star,
+    /// `/`
+    Slash,
+    /// `%`
+    Percent,
+    /// `<<`
+    Shl,
+    /// `>>`
+    Shr,
+    /// `&`
+    Amp,
+    /// `&&`
+    AmpAmp,
+    /// `^`
+    Caret,
+    /// `|`
+    Pipe,
+    /// `||`
+    PipePipe,
+    /// `<`
+    Lt,
+    /// `<=`
+    Le,
+    /// `>`
+    Gt,
+    /// `>=`
+    Ge,
+    /// `==`
+    EqEq,
+    /// `!=`
+    Ne,
+    /// `=>`
+    FatArrow,
+    /// End of input.
+    Eof,
+}
+
+/// Tokenizes a VerifiedMark contract expression.
+pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = input.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if ch.is_ascii_digit() {
+            let (tok, next_i) = lex_number(&chars, i)?;
+            out.push(tok);
+            i = next_i;
+            continue;
+        }
+        if ch.is_ascii_alphabetic() || ch == '_' {
+            let start = i;
+            while i < chars.len() {
+                if chars[i].is_ascii_alphanumeric() || chars[i] == '_' {
+                    i += 1;
+                } else if chars[i] == ':' && i + 1 < chars.len() && chars[i + 1] == ':' {
+                    i += 2;
+                } else {
+                    break;
+                }
+            }
+            let ident: String = chars[start..i].iter().collect();
+            out.push(Token::Ident(ident));
+            continue;
+        }
+        let next = chars.get(i + 1).copied();
+        let (tok, step) = match (ch, next) {
+            ('(', _) => (Token::LParen, 1),
+            (')', _) => (Token::RParen, 1),
+            (',', _) => (Token::Comma, 1),
+            ('.', _) => (Token::Dot, 1),
+            ('+', _) => (Token::Plus, 1),
+            ('-', _) => (Token::Minus, 1),
+            ('*', _) => (Token::Star, 1),
+            ('/', _) => (Token::Slash, 1),
+            ('%', _) => (Token::Percent, 1),
+            ('^', _) => (Token::Caret, 1),
+            ('<', Some('<')) => (Token::Shl, 2),
+            ('<', Some('=')) => (Token::Le, 2),
+            ('<', _) => (Token::Lt, 1),
+            ('>', Some('>')) => (Token::Shr, 2),
+            ('>', Some('=')) => (Token::Ge, 2),
+            ('>', _) => (Token::Gt, 1),
+            ('=', Some('=')) => (Token::EqEq, 2),
+            ('=', Some('>')) => (Token::FatArrow, 2),
+            ('!', Some('=')) => (Token::Ne, 2),
+            ('!', _) => (Token::Bang, 1),
+            ('&', Some('&')) => (Token::AmpAmp, 2),
+            ('&', _) => (Token::Amp, 1),
+            ('|', Some('|')) => (Token::PipePipe, 2),
+            ('|', _) => (Token::Pipe, 1),
+            _ => {
+                return Err(format!(
+                    "unexpected character '{ch}' in contract expression"
+                ));
+            }
+        };
+        out.push(tok);
+        i += step;
+    }
+    out.push(Token::Eof);
+    Ok(out)
+}
+
+fn lex_number(chars: &[char], start: usize) -> Result<(Token, usize), String> {
+    let mut i = start;
+    if chars[i] == '0' && i + 1 < chars.len() && matches!(chars[i + 1], 'x' | 'X') {
+        i += 2;
+        let hex_start = i;
+        while i < chars.len() && (chars[i].is_ascii_hexdigit() || chars[i] == '_') {
+            i += 1;
+        }
+        let hex: String = chars[hex_start..i].iter().filter(|&&c| c != '_').collect();
+        let val =
+            i128::from_str_radix(&hex, 16).map_err(|_| format!("invalid hex literal '0x{hex}'"))?;
+        Ok((Token::Int(val), i))
+    } else {
+        while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '_') {
+            i += 1;
+        }
+        let dec: String = chars[start..i].iter().filter(|&&c| c != '_').collect();
+        let val: i128 = dec
+            .parse()
+            .map_err(|_| format!("invalid integer literal '{dec}'"))?;
+        Ok((Token::Int(val), i))
+    }
+}

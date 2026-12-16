@@ -1,0 +1,85 @@
+[![Plimsoll Logo](https://raw.githubusercontent.com/bradwestness/plimsoll/main/assets/icon.png)](https://plimsoll.westness.cc/)
+
+# Plimsoll
+
+[![CI](https://github.com/bradwestness/plimsoll/actions/workflows/ci.yml/badge.svg)](https://github.com/bradwestness/plimsoll/actions/workflows/ci.yml)
+[![Website](https://github.com/bradwestness/plimsoll/actions/workflows/publish-docs.yml/badge.svg)](https://plimsoll.westness.cc/)
+[![Crates.io](https://img.shields.io/crates/v/plimsoll.svg)](https://crates.io/crates/plimsoll)
+[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](https://github.com/bradwestness/plimsoll/blob/main/LICENSE)
+
+[Website](https://plimsoll.westness.cc) · [Docs.rs](https://docs.rs/plimsoll) · [Wiki](https://github.com/bradwestness/plimsoll/wiki) · [Roadmap](https://github.com/bradwestness/plimsoll/blob/main/ROADMAP.md) · [Changelog](https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md)
+
+**Plimsoll** (`cargo plimsoll`) brings an agent-first, **[VerifiedMark](https://verifiedmark.westness.cc/)** (`*.rs.v.md`) specification, capability-confinement, panic-freedom, and Z3 formal verification workflow to everyday **stable Rust**—implementing [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) and the canonical [Rust Profile (`verifiedmark-rust/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
+
+> *"Keep your Cargo above the Plimsoll line."*
+
+Humans author and review concise **`*.rs.v.md`** specifications declaring capabilities, contracts, panic-freedom limits, Mermaid state machines, and executable examples. Implementations live in plain paired **`<module>.rs`** files with **zero runtime dependency on `plimsoll`** (verified core crates are collapsed in PR diffs via `.gitattributes` `linguist-generated=true`), and Plimsoll's `syn` capability analyzer + **Z3** + native `cargo test` verify every rule mechanically on 100% stable Rust.
+
+## Quick Example (`examples/mini-redis`)
+
+```markdown
+# mini_redis/frame
+
+## Permissions
+- Only: `pure`
+
+## Constants
+- `MAX_BULK_LEN = 536870912`
+
+## Limits
+- Overflow: checked
+- Panic: forbid
+
+## Behavior
+
+### `validate_bulk_len(declared_len: i64) -> Option<u64>`
+
+- When `declared_len < 0`, returns `result == None`
+- When `declared_len > MAX_BULK_LEN`, returns `result == None`
+- When `0 <= declared_len <= MAX_BULK_LEN`, returns `result == Some(declared_len)`
+
+| declared_len | returns |
+| --- | --- |
+| -1 | None |
+| 1024 | Some(1024) |
+| 536870913 | None |
+```
+
+Paired with plain, zero-dependency `#![no_std]` Rust (`frame.rs`):
+
+```rust
+pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
+    if declared_len < 0 || declared_len > 536_870_912 {
+        None
+    } else {
+        Some(declared_len.unsigned_abs())
+    }
+}
+```
+
+## Workspace Crates
+
+| Crate | Role |
+| :--- | :--- |
+| **`plimsoll`** | Zero-bloat `#![no_std]` `[dev-dependencies]` crate exposing `spec_tests!` (compiling Markdown tables into `#[test]` functions) and optional deterministic `sim::SimHost`. |
+| **`plimsoll-macros`** | Proc-macro crate backing `plimsoll::spec_tests!`. |
+| **`plimsoll-core`** | Full `*.rs.v.md` parser, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
+| **`cargo-plimsoll`** | Cargo subcommand (`cargo plimsoll init \| setup \| guide \| check \| parse \| verify \| mcp`). |
+| **`examples/mini-redis`** | Canonical Rust example: zero-dependency `#![no_std]` `mini-redis-core` (`frame`, `connection` FSM, `store` quota & TTL) + thin `mini-redis-server` TCP shell. |
+
+## Quick Start
+
+Requires **stable Rust (Edition 2024 / 1.85+)** and [`z3`](https://github.com/Z3Prover/z3) on `PATH` (or `PLIMSOLL_Z3=/path/to/z3`).
+
+```bash
+./scripts/check-file-sizes.sh
+cargo fmt --check
+cargo clippy --workspace --all-targets -- -D warnings
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --lib
+cargo test --workspace --all-features
+cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples/mini-redis
+```
+
+## License
+
+MIT — see [LICENSE](https://github.com/bradwestness/plimsoll/blob/main/LICENSE).
