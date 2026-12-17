@@ -11,15 +11,17 @@ use crate::smt::types::{IntKind, RustType};
 use crate::smt::value::SmtVal;
 
 /// Scans `body` to find all identifiers in `outer_env` mutated by assignment or compound assignment,
-/// rejecting `break`, `continue`, `&mut`, unsupported assignment targets, and mutation of `loop_var`.
+/// rejecting `break`, `continue`, `&mut`, unsupported assignment targets, and mutation of loop vars.
 pub(crate) fn scan_modified_vars(
     body: &Block,
     loop_var: Option<&str>,
+    elem_var: Option<&str>,
     outer_env: &BTreeMap<String, SmtVal>,
     line: usize,
 ) -> Result<BTreeSet<String>, String> {
     let mut scanner = BodyScanner {
         loop_var,
+        elem_var,
         outer_env,
         line,
         modified: BTreeSet::new(),
@@ -30,6 +32,7 @@ pub(crate) fn scan_modified_vars(
 
 struct BodyScanner<'a> {
     loop_var: Option<&'a str>,
+    elem_var: Option<&'a str>,
     outer_env: &'a BTreeMap<String, SmtVal>,
     line: usize,
     modified: BTreeSet<String>,
@@ -98,7 +101,9 @@ impl BodyScanner<'_> {
                 self.line
             ));
         };
-        if self.loop_var == Some(root.as_str()) && !shadowed.contains(&root) {
+        if (self.loop_var == Some(root.as_str()) || self.elem_var == Some(root.as_str()))
+            && !shadowed.contains(&root)
+        {
             return Err(format!(
                 "assigning to loop variable `{root}` inside inductive `for` loop at line {} is not supported (fail-closed)",
                 self.line

@@ -13,6 +13,7 @@ pub(crate) mod imports;
 pub(crate) mod int_methods;
 pub(crate) mod invariants;
 pub mod lexer;
+pub(crate) mod loop_header;
 pub(crate) mod loop_scan;
 pub(crate) mod loops;
 pub mod lower;
