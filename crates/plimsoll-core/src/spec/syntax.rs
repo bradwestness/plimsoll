@@ -349,30 +349,47 @@ pub fn parse_simulate_heading(heading: &str) -> Result<SpecSimulate, String> {
     let first = parts
         .next()
         .ok_or_else(|| format!("malformed Simulate heading '{heading}'"))?;
-    let seeds_str = first
-        .trim()
+    let trimmed_first = first.trim();
+    let seeds_str = trimmed_first
         .strip_suffix("seeds")
+        .or_else(|| trimmed_first.strip_suffix("seed"))
         .map(str::trim)
         .ok_or_else(|| format!("malformed Simulate heading '{heading}'"))?;
     let seeds: u32 = seeds_str
         .parse()
         .map_err(|_| format!("invalid Simulate seed count in '{heading}'"))?;
-    if !(1..=10_000).contains(&seeds) {
-        return Err(format!("Simulate seeds '{seeds}' must be in 1..10000"));
-    }
     let mut seed_start = 1u64;
-    if let Some(second) = parts.next()
-        && let Some((k, v)) = second.split_once(':')
-        && k.trim() == "seed_start"
-    {
+    if let Some(second) = parts.next() {
+        let Some((k, v)) = second.split_once(':') else {
+            return Err(format!(
+                "malformed Simulate option '{second}' in '{heading}'"
+            ));
+        };
+        if k.trim() != "seed_start" {
+            return Err(format!(
+                "unknown Simulate option '{}' in '{heading}'",
+                k.trim()
+            ));
+        }
         seed_start = v
             .trim()
             .parse()
             .map_err(|_| format!("invalid seed_start in '{heading}'"))?;
     }
+    if parts.next().is_some() {
+        return Err(format!(
+            "unexpected extra option in Simulate heading '{heading}'"
+        ));
+    }
+    if !crate::limits::is_valid_simulate_bounds(u64::from(seeds), seed_start) {
+        return Err(format!(
+            "Simulate bounds (seeds={seeds}, seed_start={seed_start}) are out of valid range"
+        ));
+    }
     Ok(SpecSimulate {
         seeds,
         seed_start,
+        given: Vec::new(),
         properties: Vec::new(),
     })
 }

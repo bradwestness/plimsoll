@@ -468,22 +468,29 @@ impl SpecParser {
                 None,
             );
         }
-        let missing: Vec<(String, usize)> = self
-            .functions
-            .iter()
-            .flat_map(|f| {
-                f.fuzz
-                    .iter()
-                    .filter(|fz| fz.properties.is_empty())
-                    .map(move |_| (f.name.clone(), f.line))
-            })
-            .collect();
-        for (name, line) in missing {
-            self.err(
-                "Fuzz block must contain at least one property bullet",
-                Some(line),
-                Some(&name),
-            );
+        let mut empty_blocks = Vec::new();
+        for f in &self.functions {
+            for fz in &f.fuzz {
+                if fz.properties.is_empty() {
+                    empty_blocks.push((
+                        "Fuzz block must contain at least one property bullet",
+                        f.line,
+                        f.name.clone(),
+                    ));
+                }
+            }
+            for sim in &f.simulate {
+                if sim.properties.is_empty() {
+                    empty_blocks.push((
+                        "Simulate block must contain at least one property bullet",
+                        f.line,
+                        f.name.clone(),
+                    ));
+                }
+            }
+        }
+        for (msg, line, name) in empty_blocks {
+            self.err(msg, Some(line), Some(&name));
         }
     }
 }

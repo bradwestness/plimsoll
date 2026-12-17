@@ -8,6 +8,9 @@ Self-verified decision functions for Z3 solver timeout clamping and monotonic pa
 ## Constants
 - `MIN_TIMEOUT_SECS = 1`
 - `MAX_TIMEOUT_SECS = 300`
+- `MIN_SIM_SEEDS = 1`
+- `MAX_SIM_SEEDS = 10000`
+- `MAX_SIM_SEED_END = 9223372036854775807`
 
 ## Limits
 - Overflow: checked
@@ -43,3 +46,20 @@ Returns `true` if and only if the child panic policy does not weaken the parent'
 | true | false | false |
 | false | true | true |
 | false | false | true |
+
+### `is_valid_simulate_bounds(seeds: u64, seed_start: u64) -> bool`
+
+Returns `true` if and only if `seeds` is within `[MIN_SIM_SEEDS, MAX_SIM_SEEDS]` and `[seed_start, seed_start + seeds - 1]` fits within signed 64-bit bounds.
+
+- When `seeds < MIN_SIM_SEEDS or seeds > MAX_SIM_SEEDS`, returns `result == false`
+- When `seeds >= MIN_SIM_SEEDS and seeds <= MAX_SIM_SEEDS and seed_start > MAX_SIM_SEED_END - (seeds - 1)`, returns `result == false`
+- When `seeds >= MIN_SIM_SEEDS and seeds <= MAX_SIM_SEEDS and seed_start <= MAX_SIM_SEED_END - (seeds - 1)`, returns `result == true`
+
+| seeds | seed_start | returns |
+| --- | --- | --- |
+| 0 | 1 | false |
+| 1 | 0 | true |
+| 10000 | 1 | true |
+| 10001 | 1 | false |
+| 2 | 9223372036854775807 | false |
+| 1 | 9223372036854775807 | true |

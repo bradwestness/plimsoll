@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **VerifiedMark Core v0.1 Clock Control, Stateful `#### Simulate` Pre-State & Strict Bounds:**
+  - Added Z3-proved `is_valid_simulate_bounds` to self-verified `crates/plimsoll-core/src/limits.rs.v.md` ↔ `limits.rs`, supporting singular `1 seed` / `N seeds`, signed 64-bit seed-range overflow rejection, optional `- Given` pre-state bullets in `SpecSimulate`, and strict rejection of empty `#### Simulate` blocks, `seed =` inside `Simulate`, and unsupported `- Fault` directives.
+  - Extended `plimsoll::sim::SimHost` with `advance_millis`, `advance_duration` (`ms`/`s`/`m`/`h`), `stub_http_timeout`, `stdout_contains`, `fs_exists`, and `db_exists`, and added VerifiedMark conformance tests (`crates/plimsoll-core/tests/verifiedmark_conformance.rs`).
 - **Sound `&str` / `String` SMT-LIB2 Lowering, Hardened SMT Soundness & Self-Verified Archive Path/DLL Classifiers:**
   - Added SMT-LIB2 `String` lowering for `&str` / `String` parameters, UTF-8 string literals (with unambiguous `\u{...}` escaping and fail-closed rejection above SMT-LIB2's `U+2FFFF` alphabet ceiling), `starts_with`, `ends_with`, `contains`, `is_empty`, `is_ascii`, `==`/`!=`, and `len` (enforcing `is_ascii` UTF-8 byte-length soundness obligations across both Rust bodies and `Given`/`When`/`Returns`/`## Invariants` contracts).
   - Hardened `plimsoll-core`'s SMT lowerer and witness decoder with lexical `let`/pattern shadowing scopes, `&mut` mutation and termination tracking across `match` arms, bidirectional `IntKind` inference & strict operand type matching, accurate `Option`/`Result` payload typing, and a dedicated S-expression/string-aware Z3 model parser (`smt/model.rs`).
