@@ -1,5 +1,5 @@
 //! Integration and adversarial soundness tests for `## Interface` & `## Bindings`
-//! Z3 behavioral subtyping (`SPEC.md` §10, `verifiedmark-rust/0.1` §6).
+//! Z3 behavioral subtyping (`SPEC.md` §10, `verifiedmark-rust/0.2` §6).
 
 use std::path::Path;
 
@@ -14,6 +14,7 @@ fn verify_dir(dir: &Path) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[dir.to_path_buf()], &opts).expect("verify_paths should not I/O fail")
 }
@@ -171,9 +172,9 @@ fn trait_binding_and_h1_title_module_binding_both_prove_behavioral_subtyping() {
         report.diagnostics
     );
     assert!(
-        report.summary.functions_proved >= 5,
+        report.summary.proofs_proved >= 5,
         "expected behavior + binding proofs, got {}",
-        report.summary.functions_proved
+        report.summary.proofs_proved
     );
 }
 
@@ -521,7 +522,7 @@ fn rejects_wrong_binding_kinds_duplicate_bindings_and_malformed_bullets() {
     assert!(
         r2.diagnostics
             .iter()
-            .any(|d| d.message.contains("duplicate binding")),
+            .any(|d| d.stage == "parse" && d.message.contains("duplicate '## Bindings'")),
         "expected duplicate binding diagnostic, got: {:?}",
         r2.diagnostics
     );

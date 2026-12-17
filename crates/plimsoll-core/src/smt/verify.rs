@@ -6,12 +6,17 @@ use crate::PlimsollError;
 use crate::analyzer::ParsedModule;
 use crate::analyzer::exports::CollectedFn;
 use crate::smt::expr::parse_contract_expr;
-use crate::smt::from_conv::{make_entry_contract_ctx, push_return_invariant_with_ctx};
+pub(crate) use crate::smt::from_conv::parse_int_constant;
+use crate::smt::invariants::{
+    ReturnInvariantTarget, collect_imported_entry_invariants, push_imported_exit_invariants,
+    push_return_invariant_with_ctx,
+};
 use crate::smt::lower::LowerCtx;
 use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal};
+use crate::smt::value::same_rust_type;
 use crate::smt::z3::{Z3Config, discharge_obligations, discharge_watermarked_obligations};
-use crate::spec::{Diagnostic, SpecContractKind, SpecDocument, SpecFunction};
+use crate::spec::{Diagnostic, PointerWidth, SpecContractKind, SpecDocument, SpecFunction};
 
 /// Outcome of verifying a single function in Z3.
 #[derive(Debug, Clone)]
@@ -48,7 +53,6 @@ pub fn verify_function(
 
 /// Verifies a single `## Behavior` function with imported verified-core scope for modular calls
 /// and cross-module `impl From` resolution.
-#[allow(clippy::too_many_lines)]
 pub fn verify_function_with_scope(
     spec_fn: &SpecFunction,
     impl_fn: &CollectedFn,
@@ -57,6 +61,53 @@ pub fn verify_function_with_scope(
     imported: &ImportedScope,
     spec_path: &str,
     z3_cfg: &Z3Config,
+) -> Result<ProofOutcome, PlimsollError> {
+    if spec.limits.pointer_width == PointerWidth::Portable {
+        let mut total_hits = 0usize;
+        for (label, width) in [
+            ("32-bit", PointerWidth::Bits32),
+            ("64-bit", PointerWidth::Bits64),
+        ] {
+            let mut out = verify_function_at_width(
+                spec_fn, impl_fn, spec, module, imported, spec_path, z3_cfg, width,
+            )?;
+            total_hits += out.cache_hits;
+            if !out.proved {
+                for d in &mut out.diagnostics {
+                    d.message = format!("[portable {label}] {}", d.message);
+                }
+                out.cache_hits = total_hits;
+                return Ok(out);
+            }
+        }
+        return Ok(ProofOutcome {
+            proved: true,
+            cache_hits: total_hits,
+            diagnostics: Vec::new(),
+        });
+    }
+    verify_function_at_width(
+        spec_fn,
+        impl_fn,
+        spec,
+        module,
+        imported,
+        spec_path,
+        z3_cfg,
+        spec.limits.pointer_width,
+    )
+}
+
+#[allow(clippy::too_many_lines, clippy::too_many_arguments)]
+fn verify_function_at_width(
+    spec_fn: &SpecFunction,
+    impl_fn: &CollectedFn,
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    imported: &ImportedScope,
+    spec_path: &str,
+    z3_cfg: &Z3Config,
+    active_width: PointerWidth,
 ) -> Result<ProofOutcome, PlimsollError> {
     let fail = |msg: String, target: &str, line: usize| ProofOutcome {
         proved: false,
@@ -69,7 +120,7 @@ pub fn verify_function_with_scope(
         ],
     };
 
-    let ret_type = match RustType::parse(&spec_fn.return_type, module, spec.limits.pointer_width) {
+    let ret_type = match RustType::parse(&spec_fn.return_type, module, active_width) {
         Ok(t) => t,
         Err(msg) => return Ok(fail(msg, &spec_fn.name, spec_fn.line)),
     };
@@ -89,7 +140,7 @@ pub fn verify_function_with_scope(
         } else {
             param.ty.clone()
         };
-        let rty = match RustType::parse(&resolved_ty_str, module, spec.limits.pointer_width) {
+        let rty = match RustType::parse(&resolved_ty_str, module, active_width) {
             Ok(t) => t,
             Err(msg) => return Ok(fail(msg, &spec_fn.name, spec_fn.line)),
         };
@@ -115,9 +166,9 @@ pub fn verify_function_with_scope(
         }
     }
 
-    let ptr_bits = match spec.limits.pointer_width {
-        crate::spec::PointerWidth::Bits32 => 32,
-        crate::spec::PointerWidth::Bits64 | crate::spec::PointerWidth::Portable => 64,
+    let ptr_bits = match active_width {
+        PointerWidth::Bits32 => 32,
+        PointerWidth::Bits64 | PointerWidth::Portable => 64,
     };
 
     let mut ctx = LowerCtx {
@@ -200,34 +251,10 @@ pub fn verify_function_with_scope(
         }
     }
 
-    for (mod_key, type_name, expr) in &imported.imported_invariants {
-        let Some(entry) = imported.modules.get(mod_key) else {
-            continue;
-        };
-        let entry_ctx = make_entry_contract_ctx(&ctx, entry);
-        for (pname, pval) in &ctx.old_env {
-            if let SmtVal::Struct { name, fields } = pval
-                && name.rsplit("::").next().unwrap_or(name) == type_name
-            {
-                let mut pre_obls = Vec::new();
-                let smt = match lower_bool_contract(&entry_ctx, expr, fields, "true", &mut pre_obls)
-                {
-                    Ok(s) => s,
-                    Err(msg) => {
-                        return Ok(fail(
-                            format!("imported invariant on '{pname}': {msg}"),
-                            type_name,
-                            spec_fn.line,
-                        ));
-                    }
-                };
-                if pre_obls.is_empty() {
-                    assumptions.push(smt);
-                } else {
-                    deferred_assumptions.push((smt, pre_obls));
-                }
-            }
-        }
+    if let Err((target, msg)) =
+        collect_imported_entry_invariants(&ctx, &mut assumptions, &mut deferred_assumptions)
+    {
+        return Ok(fail(msg, &target, spec_fn.line));
     }
 
     for contract in &spec_fn.contracts {
@@ -281,15 +308,32 @@ pub fn verify_function_with_scope(
         Ok(pair) => pair,
         Err(msg) => return Ok(fail(msg, &spec_fn.name, spec_fn.line)),
     };
+    if !same_rust_type(&result_val.rust_type(), &ret_type) {
+        return Ok(fail(
+            format!(
+                "function '{}' returned {:?}, expected {:?}",
+                spec_fn.name,
+                result_val.rust_type(),
+                ret_type
+            ),
+            &spec_fn.name,
+            spec_fn.line,
+        ));
+    }
     post_env.insert("result".to_string(), result_val.clone());
 
     // Prove struct invariants on exit for `&mut` parameters and returned structs
     // (direct `Struct`, `Option::Some(Struct)`, and `Result::Ok(Struct)`).
     for inv in &spec.invariants {
         for pname in &mut_params {
-            if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname)
-                && name == &inv.type_name
-            {
+            if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname) {
+                let declared = match ctx.old_env.get(pname) {
+                    Some(SmtVal::Struct { name: decl, .. }) => decl.as_str(),
+                    _ => name.as_str(),
+                };
+                if declared != inv.type_name {
+                    continue;
+                }
                 let mut inv_obls = Vec::new();
                 let smt =
                     match lower_bool_contract(&ctx, &inv.expression, fields, "true", &mut inv_obls)
@@ -307,6 +351,7 @@ pub fn verify_function_with_scope(
         if let Err(msg) = push_return_invariant(
             &mut ctx,
             &result_val,
+            &ret_type,
             &inv.type_name,
             &inv.expression,
             "true",
@@ -314,38 +359,10 @@ pub fn verify_function_with_scope(
             return Ok(fail(msg, &inv.type_name, inv.line));
         }
     }
-    for (mod_key, type_name, expr) in &imported.imported_invariants {
-        let Some(entry) = imported.modules.get(mod_key) else {
-            continue;
-        };
-        let entry_ctx = make_entry_contract_ctx(&ctx, entry);
-        for pname in &mut_params {
-            if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname)
-                && name.rsplit("::").next().unwrap_or(name) == type_name
-            {
-                let mut inv_obls = Vec::new();
-                let smt = match lower_bool_contract(&entry_ctx, expr, fields, "true", &mut inv_obls)
-                {
-                    Ok(s) => s,
-                    Err(msg) => return Ok(fail(msg, type_name, spec_fn.line)),
-                };
-                ctx.obligations.extend(inv_obls);
-                ctx.obligations.push((
-                    format!("exit imported invariant '{type_name}' on &mut {pname}"),
-                    smt,
-                ));
-            }
-        }
-        if let Err(msg) = push_return_invariant_with_ctx(
-            &entry_ctx,
-            &mut ctx.obligations,
-            &result_val,
-            type_name,
-            expr,
-            "true",
-        ) {
-            return Ok(fail(msg, type_name, spec_fn.line));
-        }
+    if let Err((target, msg)) =
+        push_imported_exit_invariants(&mut ctx, &mut_params, &post_env, &result_val, &ret_type)
+    {
+        return Ok(fail(msg, &target, spec_fn.line));
     }
 
     // Collect postcondition obligations from `Returns` and `When ..., returns ...`.
@@ -415,12 +432,18 @@ pub fn verify_function_with_scope(
 fn push_return_invariant(
     ctx: &mut LowerCtx<'_>,
     val: &SmtVal,
+    expected_ty: &RustType,
     type_name: &str,
     expr: &str,
     guard: &str,
 ) -> Result<(), String> {
     let mut extra = Vec::new();
-    push_return_invariant_with_ctx(ctx, &mut extra, val, type_name, expr, guard)?;
+    let target = ReturnInvariantTarget {
+        type_name,
+        expr,
+        imported: None,
+    };
+    push_return_invariant_with_ctx(ctx, &mut extra, val, expected_ty, target, guard)?;
     ctx.obligations.extend(extra);
     Ok(())
 }
@@ -436,18 +459,4 @@ pub(crate) fn lower_bool_contract(
     let val = ctx.lower_contract(&parsed, env, Some(&RustType::Bool), guard, obligations)?;
     let (_, smt) = val.as_scalar()?;
     Ok(smt.to_string())
-}
-
-pub(crate) fn parse_int_constant(raw: &str) -> Result<i128, String> {
-    let s = raw.trim().replace('_', "");
-    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
-        i128::from_str_radix(hex, 16).map_err(|_| format!("invalid hex constant '{raw}'"))
-    } else if let Some(hex) = s.strip_prefix("-0x").or_else(|| s.strip_prefix("-0X")) {
-        let v =
-            i128::from_str_radix(hex, 16).map_err(|_| format!("invalid hex constant '{raw}'"))?;
-        Ok(-v)
-    } else {
-        s.parse::<i128>()
-            .map_err(|_| format!("non-integer constant '{raw}'"))
-    }
 }

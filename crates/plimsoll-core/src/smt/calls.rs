@@ -32,7 +32,7 @@ pub fn lower_lit(
             let val: i128 = i
                 .base10_parse()
                 .map_err(|e| format!("invalid integer literal: {e}"))?;
-            let kind = infer_int_kind(i.suffix(), expected);
+            let kind = infer_int_kind(i.suffix(), expected, ctx.ptr_bits);
             if !i.suffix().is_empty() || expected.is_some() || is_bv_mode(ctx.overflow) {
                 validate_int_literal(kind, val)?;
             }

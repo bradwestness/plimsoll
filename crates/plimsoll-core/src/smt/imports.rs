@@ -33,6 +33,22 @@ pub(crate) struct ImportedModRef {
     pub alias: Option<String>,
 }
 
+/// Collects top-level local type identifiers declared in `syn_file` so glob imports cannot
+/// shadow them during provenance resolution.
+pub(crate) fn collect_local_type_names(syn_file: &syn::File) -> BTreeSet<String> {
+    syn_file
+        .items
+        .iter()
+        .filter_map(|item| match item {
+            Item::Struct(s) => Some(s.ident.to_string()),
+            Item::Enum(e) => Some(e.ident.to_string()),
+            Item::Type(t) => Some(t.ident.to_string()),
+            Item::Union(u) => Some(u.ident.to_string()),
+            _ => None,
+        })
+        .collect()
+}
+
 /// Collects candidate module and item references from top-level `use` items and qualified paths.
 pub(crate) fn collect_module_refs(syn_file: &syn::File) -> CollectedRefs {
     let mut refs = CollectedRefs::default();

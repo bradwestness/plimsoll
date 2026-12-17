@@ -2,12 +2,10 @@
 
 use std::collections::BTreeMap;
 
+pub use crate::spec::body::parse_contract_bullet;
 use crate::spec::model::{
-    SpecBinding, SpecConstant, SpecContract, SpecContractKind, SpecFuzz, SpecInvariant,
-    SpecParameter, SpecSimulate,
+    SpecBinding, SpecConstant, SpecFuzz, SpecInvariant, SpecParameter, SpecSimulate,
 };
-
-const THEN_OPS: &[&str] = &["==", "!=", "<=", ">=", "<", ">"];
 
 /// Unwraps a single backtick-quoted span (rejecting nested backticks).
 pub fn unwrap_backticks(value: &str) -> Option<&str> {
@@ -52,18 +50,27 @@ pub fn detect_fence_open(stripped: &str) -> Option<(char, usize, String)> {
     None
 }
 
-/// Validates that an `@file("...")` fixture path is safe and relative.
-pub fn is_safe_at_file_path(path: &str) -> bool {
+/// Validates a VerifiedMark Safe Relative Path (`SPEC.md` §2 #5).
+///
+/// When `allow_parent` is `false` (spec-local `@file(...)`), `..` traversal is rejected.
+/// When `allow_parent` is `true` (workspace-confined `## Imports`), `..` segments are permitted
+/// at parse time and confinement is enforced at resolution time.
+pub fn is_safe_relative_path(path: &str, allow_parent: bool) -> bool {
     if path.is_empty() || path != path.trim() {
         return false;
     }
     if path.starts_with('/') || path.starts_with('\\') || path.contains(':') {
         return false;
     }
-    if path.contains("..") {
+    if !allow_parent && path.contains("..") {
         return false;
     }
     !path.chars().any(|c| (c as u32) < 32)
+}
+
+/// Validates that an `@file("...")` fixture path is safe and spec-local relative.
+pub fn is_safe_at_file_path(path: &str) -> bool {
+    is_safe_relative_path(path, false)
 }
 
 /// Finds all unsafe `@file("...")` paths appearing anywhere on a line.
@@ -415,58 +422,4 @@ pub fn parse_simulate_heading(heading: &str) -> Result<SpecSimulate, String> {
         given: Vec::new(),
         properties: Vec::new(),
     })
-}
-
-/// Parses a BDD contract bullet (`Given`, `Returns`, `Then`, `When ..., returns ...`).
-pub fn parse_contract_bullet(body: &str, line: usize) -> Option<SpecContract> {
-    if let Some(rest) = body.strip_prefix("Given ") {
-        let expr = unwrap_backticks(rest)?;
-        return Some(SpecContract {
-            kind: SpecContractKind::Given,
-            condition: None,
-            expression: expr.to_string(),
-            line,
-        });
-    }
-    if let Some(rest) = body.strip_prefix("Returns ") {
-        let expr = unwrap_backticks(rest)?;
-        return Some(SpecContract {
-            kind: SpecContractKind::Returns,
-            condition: None,
-            expression: expr.to_string(),
-            line,
-        });
-    }
-    if let Some(rest) = body.strip_prefix("Then ") {
-        let expr = unwrap_backticks(rest)?;
-        let normalized = if THEN_OPS.iter().any(|op| expr.starts_with(op)) {
-            format!("result {expr}")
-        } else {
-            expr.to_string()
-        };
-        return Some(SpecContract {
-            kind: SpecContractKind::Returns,
-            condition: None,
-            expression: normalized,
-            line,
-        });
-    }
-    if let Some(rest) = body.strip_prefix("When ") {
-        let after_tick = rest.trim_start().strip_prefix('`')?;
-        let end_cond = after_tick.find('`')?;
-        let cond = &after_tick[..end_cond];
-        let tail = after_tick[end_cond + 1..].trim();
-        let after_comma = tail.strip_prefix(',')?.trim();
-        let post_raw = after_comma
-            .strip_prefix("returns ")
-            .or_else(|| after_comma.strip_prefix("then "))?;
-        let post = unwrap_backticks(post_raw)?;
-        return Some(SpecContract {
-            kind: SpecContractKind::WhenReturns,
-            condition: Some(cond.to_string()),
-            expression: post.to_string(),
-            line,
-        });
-    }
-    None
 }

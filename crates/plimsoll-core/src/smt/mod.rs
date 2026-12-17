@@ -11,6 +11,7 @@ pub(crate) mod from_conv;
 pub mod fsm;
 pub(crate) mod imports;
 pub(crate) mod int_methods;
+pub(crate) mod invariants;
 pub mod lexer;
 pub mod lower;
 pub mod manifest;

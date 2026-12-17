@@ -25,6 +25,7 @@ fn run_pair(spec_md: &str, impl_rs: &str) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[spec_path], &opts).expect("verify")
 }
@@ -389,7 +390,8 @@ fn export_stage_rejects_swapped_parameter_names_and_allows_wildcard() {
 
 #[test]
 fn byte_slices_and_tag_helper_work_across_bv_overflow_modes() {
-    for mode in ["bv", "bv32", "bv64"] {
+    {
+        let mode = "bv";
         let spec = format!(
             r"
 # test/bv_slices_and_tag_{mode}
@@ -440,23 +442,9 @@ pub fn echo_color(c: Color) -> Color {
 ";
         let res = run_pair(&spec, imp);
         assert!(res.passed, "mode={mode} diags: {:?}", res.diagnostics);
-        assert_eq!(res.summary.functions_proved, 4);
+        assert_eq!(res.summary.proofs_proved, 4);
     }
 
-    assert_eq!(
-        smt_bv8_to_u8("x", OverflowMode::Bv32)
-            .as_scalar()
-            .unwrap()
-            .1,
-        "((_ zero_extend 24) x)"
-    );
-    assert_eq!(
-        smt_bv8_to_u8("x", OverflowMode::Bv64)
-            .as_scalar()
-            .unwrap()
-            .1,
-        "((_ zero_extend 56) x)"
-    );
     assert_eq!(
         smt_bv8_to_u8("x", OverflowMode::Bv).as_scalar().unwrap().1,
         "x"
@@ -526,7 +514,7 @@ pub fn compound_same(s: &mut Pair) -> u64 {
 ";
     let ok = run_pair(ok_spec, imp);
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
-    assert_eq!(ok.summary.functions_proved, 3);
+    assert_eq!(ok.summary.proofs_proved, 3);
 
     // Stale-snapshot contract claiming `result == old(s.b)` MUST be refuted.
     let stale_spec = r"
@@ -652,4 +640,65 @@ fn byte_slice_literals_and_expressions_reject_u8_wraparound() {
         "pub fn min_i8() -> i8 { -128i8 }",
     );
     assert!(neg_min.passed, "diags: {:?}", neg_min.diagnostics);
+}
+
+#[test]
+fn portable_pointer_width_uses_active_bits_for_usize_isize_literals() {
+    // 4_000_000_000usize + 1_000_000_000usize compiles on 32-bit targets but overflows u32::MAX.
+    let overflow = run_pair(
+        r"
+# test/portable_usize_overflow
+
+## Permissions
+- Only: `pure`
+
+## Limits
+- Overflow: checked
+- Pointer width: portable
+
+## Behavior
+
+### `sum() -> usize`
+- Returns `result >= 0`
+",
+        "pub fn sum() -> usize { let a = 4_000_000_000usize; a + 1_000_000_000usize }",
+    );
+    assert!(
+        !overflow.passed,
+        "portable usize addition overflowing 32-bit must fail"
+    );
+    assert!(
+        overflow
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("[portable 32-bit]")),
+        "expected [portable 32-bit] diagnostic, got: {:?}",
+        overflow.diagnostics
+    );
+
+    // Valid portable spec using usize/isize-suffixed literals must pass both 32-bit and 64-bit.
+    let ok = run_pair(
+        r"
+# test/portable_usize_isize_ok
+
+## Permissions
+- Only: `pure`
+
+## Limits
+- Overflow: checked
+- Pointer width: portable
+
+## Behavior
+
+### `inc(x: usize) -> usize`
+- Given `x < 100`
+- Returns `result == x + 1`
+
+### `dec(x: isize) -> isize`
+- Given `x > -100`
+- Returns `result == x - 1`
+",
+        "pub fn inc(x: usize) -> usize { x + 1usize }\npub fn dec(x: isize) -> isize { x + -1isize }",
+    );
+    assert!(ok.passed, "diags: {:?}", ok.diagnostics);
 }

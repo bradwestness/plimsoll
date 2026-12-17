@@ -1,8 +1,10 @@
-//! Procedural macro crate for **Plimsoll** (`verifiedmark-rust/0.1`).
+//! Procedural macro crate for **Plimsoll** (`verifiedmark-rust/0.2`).
 //!
 //! Compiles inline GFM example tables in `*.rs.v.md` specifications into native Rust
 //! `#[test]` functions via [`spec_tests!`].
 
+mod lifetimes;
+mod literals;
 mod spec_tests;
 
 use proc_macro::TokenStream;

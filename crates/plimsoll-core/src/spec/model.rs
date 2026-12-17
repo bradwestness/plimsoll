@@ -1,127 +1,13 @@
-//! Data structures representing parsed `*.rs.v.md` specifications and `verifiedmark-report/0.1`.
+//! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.2`).
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-/// Severity of a verification diagnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Severity {
-    /// Fatal verification failure.
-    Error,
-    /// Non-fatal advisory warning.
-    Warning,
-}
-
-/// Structured machine-readable diagnostic conforming to `verifiedmark-report/0.1`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Diagnostic {
-    /// Pipeline stage (`parse`, `dependencies`, `check`, `capabilities`, `export`, `proof`, `budget`, `scenario`, `simulate`).
-    pub stage: String,
-    /// Diagnostic severity (`error` or `warning`).
-    pub severity: Severity,
-    /// Human- and agent-readable explanation.
-    pub message: String,
-    /// Spec file path, if applicable.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub spec: Option<String>,
-    /// Target function, type, or module name.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub target: Option<String>,
-    /// 1-based line number in the spec or source file.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub line: Option<usize>,
-    /// Optional decoded counterexample witness bindings.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub witness: Option<BTreeMap<String, String>>,
-}
-
-impl Diagnostic {
-    /// Constructs a new error diagnostic.
-    pub fn error(stage: impl Into<String>, message: impl Into<String>) -> Self {
-        Self {
-            stage: stage.into(),
-            severity: Severity::Error,
-            message: message.into(),
-            spec: None,
-            target: None,
-            line: None,
-            witness: None,
-        }
-    }
-
-    /// Attaches a spec path to this diagnostic.
-    #[must_use]
-    pub fn with_spec(mut self, spec: impl Into<String>) -> Self {
-        self.spec = Some(spec.into());
-        self
-    }
-
-    /// Attaches a target symbol name to this diagnostic.
-    #[must_use]
-    pub fn with_target(mut self, target: impl Into<String>) -> Self {
-        self.target = Some(target.into());
-        self
-    }
-
-    /// Attaches a 1-based line number to this diagnostic.
-    #[must_use]
-    pub fn with_line(mut self, line: usize) -> Self {
-        self.line = Some(line);
-        self
-    }
-
-    /// Attaches a concrete counterexample witness to this diagnostic.
-    #[must_use]
-    pub fn with_witness(mut self, witness: BTreeMap<String, String>) -> Self {
-        if !witness.is_empty() {
-            self.witness = Some(witness);
-        }
-        self
-    }
-}
-
-/// Summary counters included in `verifiedmark-report/0.1`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VerifySummary {
-    /// Number of specification documents checked.
-    pub specs_checked: usize,
-    /// Number of functions verified by Z3.
-    pub functions_proved: usize,
-    /// Number of proofs served from `.plimsoll-cache/`.
-    pub cache_hits: usize,
-    /// Number of Mermaid state machines verified.
-    pub state_machines_verified: usize,
-    /// Number of inline example table rows found.
-    pub example_rows: usize,
-    /// Number of `#### Scenario:` blocks executed and passed.
-    #[serde(default)]
-    pub scenarios_passed: usize,
-    /// Number of `#### Fuzz` runs executed and passed.
-    #[serde(default)]
-    pub fuzz_runs_passed: usize,
-    /// Number of `#### Simulate` seeds executed and passed.
-    #[serde(default)]
-    pub simulate_seeds_passed: usize,
-}
-
-/// Canonical `verifiedmark-report/0.1` verification report.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct VerifyReport {
-    /// Always `"verifiedmark-report/0.1"`.
-    pub schema_version: String,
-    /// Profile identifier (`"verifiedmark-rust/0.1"`).
-    pub profile: String,
-    /// `true` iff zero error diagnostics were produced.
-    pub passed: bool,
-    /// `"ok"` when passed, otherwise the first failing stage name.
-    pub stage: String,
-    /// All diagnostics emitted during verification.
-    pub diagnostics: Vec<Diagnostic>,
-    /// Optional summary metrics.
-    pub summary: VerifySummary,
-}
+pub use crate::spec::report::{
+    CANONICAL_STAGES, CompletenessMetric, Diagnostic, Severity, ToolInfo, VerifyReport,
+    VerifySummary, Witness, is_canonical_stage, is_valid_diagnostic_stage,
+};
 
 /// Classification of a VerifiedMark document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -163,10 +49,11 @@ pub struct SpecPermissions {
 }
 
 impl SpecPermissions {
-    /// Returns `true` if this module is strictly pure (`- Only: pure` / `none`).
+    /// Returns `true` if this module is strictly pure (`- Only: pure`).
     pub fn is_pure(&self) -> bool {
         self.mode == PermissionMode::Only
-            && self.capabilities.iter().all(|c| c == "pure" || c == "none")
+            && !self.capabilities.is_empty()
+            && self.capabilities.iter().all(|c| c == "pure")
     }
 
     /// Returns `true` if `cap` is permitted under this policy.
@@ -180,10 +67,9 @@ impl SpecPermissions {
             return self.capabilities.iter().any(|c| c == "unsafe");
         }
         match self.mode {
-            PermissionMode::Only | PermissionMode::Allow => self
-                .capabilities
-                .iter()
-                .any(|c| c == &low || (c == "console" && (low == "alloc" || low == "io"))),
+            PermissionMode::Only | PermissionMode::Allow => {
+                self.capabilities.iter().any(|c| c == &low)
+            }
             PermissionMode::Deny | PermissionMode::Unspecified => true,
         }
     }
@@ -197,29 +83,27 @@ pub enum OverflowMode {
     Checked,
     /// Unbounded mathematical integers.
     Unbounded,
-    /// Fixed-width bit-vectors matching each Rust operand's width (`bv` / `wrapping`).
+    /// Fixed-width bit-vectors matching each Rust operand's width.
     Bv,
-    /// Fixed 32-bit bit-vectors.
-    Bv32,
-    /// Fixed 64-bit bit-vectors.
-    Bv64,
 }
 
-/// Panic-freedom verification mode (`verifiedmark-rust/0.1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Panic-freedom verification mode (`verifiedmark-rust/0.2`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PanicMode {
     /// Prove all panicking operations (`unwrap`, `expect`, indexing, `panic!`) unreachable.
+    #[default]
     Forbid,
     /// Allow explicit panics while still proving contracts.
     Allow,
 }
 
-/// Target word width for `usize`/`isize` (`verifiedmark-rust/0.1`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+/// Target word width for `usize`/`isize` (`verifiedmark-rust/0.2`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PointerWidth {
     /// 64-bit `usize`/`isize` (default).
+    #[default]
     Bits64,
     /// 32-bit `usize`/`isize`.
     Bits32,
@@ -227,31 +111,28 @@ pub enum PointerWidth {
     Portable,
 }
 
-/// Parsed `## Limits` configuration.
+/// Parsed `## Limits` configuration (serializes strictly to `{ overflow, directives }` per `ast/0.2`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecLimits {
     /// Overflow checking mode (default: `checked` in Rust profile).
     pub overflow: OverflowMode,
     /// Whether `- Overflow:` was explicitly declared in this document.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip)]
     pub overflow_explicit: bool,
     /// Panic-freedom mode (default: `forbid` in Rust profile).
+    #[serde(skip)]
     pub panic: PanicMode,
     /// Whether `- Panic:` was explicitly declared in this document.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip)]
     pub panic_explicit: bool,
     /// Pointer width for `usize`/`isize` (default: `64`).
+    #[serde(skip)]
     pub pointer_width: PointerWidth,
     /// Whether `- Pointer width:` was explicitly declared in this document.
-    #[serde(default, skip_serializing_if = "is_false")]
+    #[serde(skip)]
     pub pointer_width_explicit: bool,
     /// Extra profile directives preserved verbatim.
     pub directives: BTreeMap<String, String>,
-}
-
-#[allow(clippy::trivially_copy_pass_by_ref)]
-fn is_false(b: &bool) -> bool {
-    !*b
 }
 
 /// Named constant under `## Constants`.
@@ -276,6 +157,33 @@ pub struct SpecInvariant {
     pub line: usize,
 }
 
+/// Many-to-many interface conformance declaration under `## Implements` (`SPEC.md` §10.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecImplements {
+    /// Optional concrete target type (`None` for module-level conformance).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// Target abstract interface path/name.
+    pub interface: String,
+    /// 1-based line number.
+    pub line: usize,
+}
+
+/// Cross-module or cross-profile federated import under `## Imports` (`SPEC.md` §10.4).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecImport {
+    /// Optional local alias (`alias from path`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub alias: Option<String>,
+    /// Workspace-confined relative path to the imported specification.
+    pub path: String,
+    /// Optional capability attenuation list from `(allow: ...)`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub allow: Vec<String>,
+    /// 1-based line number.
+    pub line: usize,
+}
+
 /// Interface binding under `## Bindings`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecBinding {
@@ -293,6 +201,7 @@ pub struct SpecParameter {
     /// Parameter name (`self` for receiver shorthand).
     pub name: String,
     /// Rust/Core type string.
+    #[serde(rename = "type")]
     pub ty: String,
 }
 
@@ -302,7 +211,7 @@ pub struct SpecParameter {
 pub enum SpecContractKind {
     /// Precondition (`Given` bullet).
     Given,
-    /// Unconditional postcondition (`Returns` or `Then` bullet).
+    /// Unconditional postcondition (`Returns` bullet).
     Returns,
     /// Conditional postcondition (`When ..., returns ...` bullet).
     WhenReturns,
@@ -409,7 +318,7 @@ pub struct SpecFunction {
     pub simulate: Vec<SpecSimulate>,
 }
 
-/// Mermaid `stateDiagram-v2` block under `## States` / `#### State Machine`.
+/// Mermaid `stateDiagram-v2` block under `## State Machine` / `#### State Machine`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecStateMachine {
     /// Raw Mermaid `stateDiagram-v2` source.
@@ -467,7 +376,11 @@ pub struct SpecDocument {
     pub constants: Vec<SpecConstant>,
     /// Declared type invariants.
     pub invariants: Vec<SpecInvariant>,
-    /// Declared interface bindings.
+    /// Declared many-to-many interface conformances (`## Implements`).
+    pub implements: Vec<SpecImplements>,
+    /// Declared federated specification imports (`## Imports`).
+    pub imports: Vec<SpecImport>,
+    /// Declared interface bindings (`## Bindings`).
     pub bindings: Vec<SpecBinding>,
     /// Declared functions.
     pub functions: Vec<SpecFunction>,

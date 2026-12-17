@@ -14,6 +14,7 @@ fn verify_dir(dir: &Path) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[dir.to_path_buf()], &opts).expect("verify_paths should not I/O fail")
 }
@@ -70,7 +71,7 @@ pub fn congruence_ok(x: u64) -> bool {
         "valid intra-module modular call + congruence should pass: {:?}",
         report.diagnostics
     );
-    assert_eq!(report.summary.functions_proved, 3);
+    assert_eq!(report.summary.proofs_proved, 3);
 
     // Now break caller_ok by removing its `Given x <= 1000` precondition so callee's `Given` fails.
     let bad_spec = spec.replace(
@@ -542,6 +543,382 @@ pub fn check_tag(tag: &str) -> bool {
         "Stage 8 scenario & fuzz harness should compile and link local path dep: {:?}",
         report.diagnostics
     );
-    assert_eq!(report.summary.scenarios_passed, 2);
-    assert_eq!(report.summary.fuzz_runs_passed, 16);
+    assert_eq!(report.scenarios_passed(), 2);
+    assert_eq!(report.summary.fuzz_runs, 16);
+}
+
+#[test]
+fn returned_invariants_do_not_assume_caller_local_or_colliding_imported_invariants() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"inv_scope\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub mod a;\npub mod b;\npub mod c;\npub mod d;\n",
+    )
+    .unwrap();
+
+    // Module `a`: unconstrained `Token` and `zero() -> Token { v: 0 }`.
+    std::fs::write(
+        dir.path().join("src/a.rs.v.md"),
+        "# inv/a\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `zero() -> Token`\n\n- Returns `result.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/a.rs"),
+        "pub struct Token { pub v: u32 }\npub fn zero() -> Token { Token { v: 0 } }\n",
+    )
+    .unwrap();
+
+    // Module `c`: distinct `Token` with invariant `v > 0`.
+    std::fs::write(
+        dir.path().join("src/c.rs.v.md"),
+        "# inv/c\n\n## Permissions\n- Only: `pure`\n\n## Invariants\n- `Token`: `v > 0`\n\n## Behavior\n\n### `one() -> Token`\n\n- Returns `result.v == 1`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/c.rs"),
+        "pub struct Token { pub v: u32 }\npub fn one() -> Token { Token { v: 1 } }\n",
+    )
+    .unwrap();
+
+    // Module `b`: caller-local invariant on `Token` must NOT be assumed on `a::zero()`'s return.
+    std::fs::write(
+        dir.path().join("src/b.rs.v.md"),
+        "# inv/b\n\n## Permissions\n- Only: `pure`\n\n## Invariants\n- `Token`: `v > 0`\n\n## Behavior\n\n### `boom() -> u32`\n\n- Returns `result == 999`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/b.rs"),
+        "use crate::a;\npub struct Token { pub v: u32 }\npub fn boom() -> u32 { let t = a::zero(); 1 / t.v }\n",
+    )
+    .unwrap();
+    let rb = verify_dir(&dir.path().join("src/b.rs.v.md"));
+    assert!(
+        !rb.passed,
+        "caller-local invariant must not be assumed on cross-module callee return"
+    );
+
+    // Module `d`: unrelated imported `c::Token` invariant must NOT be assumed on `a::zero()`'s return.
+    std::fs::write(
+        dir.path().join("src/d.rs.v.md"),
+        "# inv/d\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `boom() -> u32`\n\n- Returns `result == 999`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/d.rs"),
+        "use crate::a;\nuse crate::c;\npub fn boom() -> u32 { let _ = c::one(); let t = a::zero(); 1 / t.v }\n",
+    )
+    .unwrap();
+    let rd = verify_dir(&dir.path().join("src/d.rs.v.md"));
+    assert!(
+        !rd.passed,
+        "colliding imported invariant from c::Token must not be assumed on a::zero() return"
+    );
+}
+
+#[test]
+fn imported_invariants_fail_closed_on_incompatible_overflow_mode() {
+    for (dep_mode, caller_mode) in [("bv", "checked"), ("unbounded", "checked")] {
+        for (case_name, fn_spec, fn_impl) in [
+            (
+                "entry",
+                "### `read(p: Port) -> u16`\n\n- Returns `result == p.n`\n",
+                "pub fn read(p: Port) -> u16 { p.n }\n",
+            ),
+            (
+                "mut_exit",
+                "### `bump(p: &mut Port) -> ()`\n\n- Given `p.n < 100`\n- Returns `p.n == old(p.n) + 1`\n",
+                "pub fn bump(p: &mut Port) { p.n += 1; }\n",
+            ),
+            (
+                "ret_opt",
+                "### `make() -> Option<Port>`\n\n- Returns `result is Some`\n",
+                "pub fn make() -> Option<Port> { Some(Port { n: 1 }) }\n",
+            ),
+        ] {
+            let dir = TempDir::new().unwrap();
+            std::fs::create_dir_all(dir.path().join("src")).unwrap();
+            std::fs::write(
+                dir.path().join("Cargo.toml"),
+                "[package]\nname = \"ovf_inv\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("src/lib.rs"),
+                "pub mod dep;\npub mod caller;\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("src/dep.rs.v.md"),
+                format!(
+                    "# o/dep\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: {dep_mode}\n\n## Invariants\n- `Port`: `n > 0`\n\n## Behavior\n\n### `id(x: u16) -> u16`\n\n- Returns `result == x`\n"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("src/dep.rs"),
+                "pub struct Port { pub n: u16 }\npub fn id(x: u16) -> u16 { x }\n",
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("src/caller.rs.v.md"),
+                format!(
+                    "# o/caller\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: {caller_mode}\n\n## Behavior\n\n{fn_spec}"
+                ),
+            )
+            .unwrap();
+            std::fs::write(
+                dir.path().join("src/caller.rs"),
+                format!("use crate::dep::Port;\n{fn_impl}"),
+            )
+            .unwrap();
+            let r = verify_dir(&dir.path().join("src/caller.rs.v.md"));
+            assert!(
+                !r.passed,
+                "case {dep_mode}->{caller_mode} {case_name} must fail closed"
+            );
+            assert!(
+                r.diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("incompatible overflow mode")),
+                "case {dep_mode}->{caller_mode} {case_name} expected incompatible overflow mode, got: {:?}",
+                r.diagnostics
+            );
+        }
+    }
+}
+
+fn setup_provenance_crate(c_overflow: &str) -> TempDir {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"prov_inv\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/lib.rs"),
+        "pub mod a;\npub mod c;\npub mod caller;\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/a.rs.v.md"),
+        "# p/a\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `zero() -> Token`\n\n- Returns `result.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/a.rs"),
+        "pub struct Token { pub v: u32 }\npub fn zero() -> Token { Token { v: 0 } }\n",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/c.rs.v.md"),
+        format!(
+            "# p/c\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: {c_overflow}\n\n## Invariants\n- `Token`: `v > 0`\n\n## Behavior\n\n### `one() -> Token`\n\n- Returns `result.v == 1`\n"
+        ),
+    )
+    .unwrap();
+    std::fs::write(
+        dir.path().join("src/c.rs"),
+        "pub struct Token { pub v: u32 }\npub fn one() -> Token { Token { v: 1 } }\n",
+    )
+    .unwrap();
+    dir
+}
+
+#[test]
+fn imported_entry_and_exit_invariants_match_by_module_provenance() {
+    // 1. Cross-module colliding `a::Token` must NOT inherit `c::Token`'s `v > 0` invariant.
+    let d1 = setup_provenance_crate("checked");
+    std::fs::write(
+        d1.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `boom(t: crate::a::Token) -> u32`\n\n- Returns `result >= 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d1.path().join("src/caller.rs"),
+        "use crate::a;\nuse crate::c;\npub fn boom(t: crate::a::Token) -> u32 { let _ = c::one(); let _ = a::zero(); 1 / t.v }\n",
+    )
+    .unwrap();
+    assert!(
+        !verify_dir(&d1.path().join("src/caller.rs.v.md")).passed,
+        "crate::a::Token must not inherit crate::c::Token's entry invariant"
+    );
+
+    // 2. Local `Token` shadowing `use crate::c::*;` with `c` in `bv` mode must NOT
+    //    spuriously fail with an overflow-mode mismatch or inherit `c::Token`'s invariant.
+    let d2 = setup_provenance_crate("bv");
+    std::fs::write(
+        d2.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `read(t: Token) -> u32`\n\n- Returns `result == t.v`\n\n### `zero_local() -> Token`\n\n- Returns `result.v == 0`\n\n### `clear_mut(t: &mut Token) -> ()`\n\n- Returns `t.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d2.path().join("src/caller.rs"),
+        "use crate::c::*;\npub struct Token { pub v: u32 }\npub fn read(t: Token) -> u32 { t.v }\npub fn zero_local() -> Token { Token { v: 0 } }\npub fn clear_mut(t: &mut Token) { t.v = 0; }\n",
+    )
+    .unwrap();
+    let r2 = verify_dir(&d2.path().join("src/caller.rs.v.md"));
+    assert!(
+        r2.passed,
+        "local Token shadowing glob import must not inherit c::Token invariant/overflow: {:?}",
+        r2.diagnostics
+    );
+
+    // 3. Caller-local `Token` invariant must NOT trigger on returning `a::Token` from `a::zero()`.
+    let d4 = setup_provenance_crate("checked");
+    std::fs::write(
+        d4.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Invariants\n- `Token`: `v > 0`\n\n## Behavior\n\n### `wrap() -> a::Token`\n\n- Returns `result.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d4.path().join("src/caller.rs"),
+        "use crate::a;\npub struct Token { pub v: u32 }\npub fn wrap() -> a::Token { a::zero() }\n",
+    )
+    .unwrap();
+    let r4 = verify_dir(&d4.path().join("src/caller.rs.v.md"));
+    assert!(
+        r4.passed,
+        "caller-local Token invariant must not apply to returned a::Token: {:?}",
+        r4.diagnostics
+    );
+}
+
+#[test]
+fn aliased_imported_invariants_enforce_exit_and_overflow_checks() {
+    let d3 = setup_provenance_crate("checked");
+    std::fs::write(
+        d3.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `bad_ret() -> CToken`\n\n- Returns `result.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d3.path().join("src/caller.rs"),
+        "use crate::c::Token as CToken;\npub fn bad_ret() -> CToken { CToken { v: 0 } }\n",
+    )
+    .unwrap();
+    assert!(
+        !verify_dir(&d3.path().join("src/caller.rs.v.md")).passed,
+        "aliased return CToken must enforce crate::c::Token exit invariant"
+    );
+    std::fs::write(
+        d3.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `bad_mut(t: &mut CToken) -> ()`\n\n- Returns `t.v == 0`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d3.path().join("src/caller.rs"),
+        "use crate::c::Token as CToken;\npub fn bad_mut(t: &mut CToken) { t.v = 0; }\n",
+    )
+    .unwrap();
+    assert!(
+        !verify_dir(&d3.path().join("src/caller.rs.v.md")).passed,
+        "aliased &mut CToken must enforce crate::c::Token exit invariant"
+    );
+
+    let d5 = setup_provenance_crate("bv");
+    std::fs::write(
+        d5.path().join("src/caller.rs.v.md"),
+        "# p/caller\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: checked\n\n## Behavior\n\n### `make() -> CToken`\n\n- Returns `result.v == 1`\n",
+    )
+    .unwrap();
+    std::fs::write(
+        d5.path().join("src/caller.rs"),
+        "use crate::c::Token as CToken;\npub fn make() -> CToken { CToken { v: 1 } }\n",
+    )
+    .unwrap();
+    let r5 = verify_dir(&d5.path().join("src/caller.rs.v.md"));
+    assert!(
+        !r5.passed
+            && r5
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("incompatible overflow mode")),
+        "aliased CToken with incompatible overflow mode must fail closed: {:?}",
+        r5.diagnostics
+    );
+}
+
+#[test]
+fn modular_calls_discharge_invariants_for_qualified_and_same_module_imported_args() {
+    let mk = |caller_spec: &str, caller_rs: &str| {
+        let dir = TempDir::new().unwrap();
+        std::fs::create_dir_all(dir.path().join("src")).unwrap();
+        std::fs::write(
+            dir.path().join("Cargo.toml"),
+            "[package]\nname = \"mod_inv\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/lib.rs"),
+            "pub mod m;\npub mod caller;\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/m.rs.v.md"),
+            "# m\n\n## Permissions\n- Only: `pure`\n\n## Invariants\n- `Positive`: `x > 0`\n\n## Behavior\n\n### `use_pos(p: Positive) -> u32`\n\n- Returns `result == 1 / p.x`\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.path().join("src/m.rs"),
+            "pub struct Positive { pub x: u32 }\npub fn use_pos(p: Positive) -> u32 { 1 / p.x }\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join("src/caller.rs.v.md"), caller_spec).unwrap();
+        std::fs::write(dir.path().join("src/caller.rs"), caller_rs).unwrap();
+        verify_dir(&dir.path().join("src/caller.rs.v.md"))
+    };
+
+    // 1. Cross-module qualified argument `m::Positive { x: 0 }` must fail; `x: 1` must pass.
+    let r_qual_bad = mk(
+        "# c\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `bad() -> u32`\n\n- Returns `result >= 0`\n",
+        "use crate::m;\npub fn bad() -> u32 { m::use_pos(m::Positive { x: 0 }) }\n",
+    );
+    assert!(
+        !r_qual_bad.passed,
+        "cross-module call with qualified invalid m::Positive must fail"
+    );
+    let r_qual_ok = mk(
+        "# c\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `ok() -> u32`\n\n- Returns `result == 1`\n",
+        "use crate::m;\npub fn ok() -> u32 { m::use_pos(m::Positive { x: 1 }) }\n",
+    );
+    assert!(
+        r_qual_ok.passed,
+        "cross-module call with qualified valid m::Positive should pass: {:?}",
+        r_qual_ok.diagnostics
+    );
+
+    // 2. Same-module call with imported struct (`Positive`, `m::Positive`, `Pos` alias).
+    for (import_line, ty_name) in [
+        ("use crate::m::Positive;", "Positive"),
+        ("use crate::m;", "m::Positive"),
+        ("use crate::m::Positive as Pos;", "Pos"),
+    ] {
+        let spec = format!(
+            "# c\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `helper(p: {ty_name}) -> u32`\n\n- Returns `result == 1 / p.x`\n\n### `bad() -> u32`\n\n- Returns `result >= 0`\n"
+        );
+        let rs_bad = format!(
+            "{import_line}\npub fn helper(p: {ty_name}) -> u32 {{ 1 / p.x }}\npub fn bad() -> u32 {{ helper({ty_name} {{ x: 0 }}) }}\n"
+        );
+        let rb = mk(&spec, &rs_bad);
+        assert!(
+            !rb.passed,
+            "same-module call with invalid imported {ty_name} must fail"
+        );
+        let rs_ok = format!(
+            "{import_line}\npub fn helper(p: {ty_name}) -> u32 {{ 1 / p.x }}\npub fn bad() -> u32 {{ helper({ty_name} {{ x: 1 }}) }}\n"
+        );
+        let ro = mk(&spec, &rs_ok);
+        assert!(
+            ro.passed,
+            "same-module call with valid imported {ty_name} should pass: {:?}",
+            ro.diagnostics
+        );
+    }
 }

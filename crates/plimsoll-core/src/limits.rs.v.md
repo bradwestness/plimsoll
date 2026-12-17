@@ -134,11 +134,11 @@ Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=64`, 
 
 ### `can_tighten_overflow_mode(parent_mode: u8, child_mode: u8) -> bool`
 
-Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=unbounded`, `1=checked`, `2=bv`, `3=bv32`, `4=bv64`) and the child does not weaken or silently alter the parent overflow policy.
+Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=unbounded`, `1=checked`, `2=bv`) and the child does not weaken or silently alter the parent overflow policy.
 
-- When `parent_mode > 4 or child_mode > 4`, returns `result == false`
-- When `parent_mode <= 4 and child_mode <= 4 and (child_mode == parent_mode or parent_mode == 0)`, returns `result == true`
-- When `parent_mode <= 4 and child_mode <= 4 and child_mode != parent_mode and parent_mode != 0`, returns `result == false`
+- When `parent_mode > 2 or child_mode > 2`, returns `result == false`
+- When `parent_mode <= 2 and child_mode <= 2 and (child_mode == parent_mode or parent_mode == 0)`, returns `result == true`
+- When `parent_mode <= 2 and child_mode <= 2 and child_mode != parent_mode and parent_mode != 0`, returns `result == false`
 
 | parent_mode | child_mode | returns |
 | --- | --- | --- |
@@ -150,4 +150,4 @@ Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=unbou
 | 1 | 2 | false |
 | 2 | 2 | true |
 | 2 | 0 | false |
-| 5 | 1 | false |
+| 3 | 1 | false |

@@ -3,6 +3,8 @@
 use std::collections::BTreeMap;
 
 use crate::analyzer::exports::FromImpl;
+use crate::limits::can_tighten_pointer_width;
+use crate::manifest::compose::pointer_width_code;
 use crate::smt::lower::LowerCtx;
 use crate::smt::registry::ImportedScope;
 use crate::smt::structs::rust_type_key;
@@ -55,7 +57,10 @@ pub fn lower_from_conversion(
                 "cannot use cross-module `impl From<{src_key}> for {dst_key}>` with incompatible overflow mode (fail-closed)"
             ));
         }
-        if entry.spec.limits.pointer_width != ctx.pointer_width() {
+        if !can_tighten_pointer_width(
+            pointer_width_code(ctx.spec.limits.pointer_width),
+            pointer_width_code(entry.spec.limits.pointer_width),
+        ) {
             return Err(format!(
                 "cannot use cross-module `impl From<{src_key}> for {dst_key}>` with incompatible pointer width (fail-closed)"
             ));
@@ -231,89 +236,17 @@ fn lower_lossless_int_from(
     })
 }
 
-/// Pushes exit struct invariants on direct `Struct`, `Option::Some(Struct)`, and `Result::Ok(Struct)`
-/// return values using `eval_ctx` (the struct's defining module context).
-pub(crate) fn push_return_invariant_with_ctx(
-    eval_ctx: &LowerCtx<'_>,
-    obligations: &mut Vec<(String, String)>,
-    val: &SmtVal,
-    type_name: &str,
-    expr: &str,
-    guard: &str,
-) -> Result<(), String> {
-    match val {
-        SmtVal::Struct { name, fields }
-            if name.rsplit("::").next().unwrap_or(name) == type_name =>
-        {
-            let mut inv_obls = Vec::new();
-            let smt = crate::smt::verify::lower_bool_contract(
-                eval_ctx,
-                expr,
-                fields,
-                guard,
-                &mut inv_obls,
-            )?;
-            obligations.extend(inv_obls);
-            let guarded = if guard == "true" {
-                smt
-            } else {
-                format!("(=> {guard} {smt})")
-            };
-            obligations.push((
-                format!("exit invariant '{type_name}' on return value"),
-                guarded,
-            ));
-            Ok(())
-        }
-        SmtVal::Option { is_some, value, .. } => {
-            let sub = if guard == "true" {
-                is_some.clone()
-            } else {
-                format!("(and {guard} {is_some})")
-            };
-            push_return_invariant_with_ctx(eval_ctx, obligations, value, type_name, expr, &sub)
-        }
-        SmtVal::Result { is_ok, ok, .. } => {
-            let sub = if guard == "true" {
-                is_ok.clone()
-            } else {
-                format!("(and {guard} {is_ok})")
-            };
-            push_return_invariant_with_ctx(eval_ctx, obligations, ok, type_name, expr, &sub)
-        }
-        _ => Ok(()),
-    }
-}
-
-/// Constructs a contract-evaluation [`LowerCtx`] scoped to an imported verified module's
-/// types, spec, and constants.
-pub(crate) fn make_entry_contract_ctx<'a>(
-    caller: &LowerCtx<'a>,
-    entry: &'a crate::smt::registry::VerifiedModuleEntry,
-) -> LowerCtx<'a> {
-    LowerCtx {
-        overflow: entry.spec.limits.overflow,
-        panic_mode: entry.spec.limits.panic,
-        ptr_bits: caller.ptr_bits,
-        module: &entry.module,
-        spec: &entry.spec,
-        imported: caller.imported,
-        current_fn: caller.current_fn.clone(),
-        constants: entry.constants.clone(),
-        env: BTreeMap::new(),
-        old_env: BTreeMap::new(),
-        ret_type: RustType::Bool,
-        self_type: None,
-        path_cond: "true".to_string(),
-        obligations: Vec::new(),
-        call_assumption_starts: Vec::new(),
-        extra_decls: Vec::new(),
-        extra_assumptions: Vec::new(),
-        call_counter: 0,
-        prior_calls: Vec::new(),
-        early_returns: Vec::new(),
-        shadow_stack: Vec::new(),
-        terminated: false,
-        from_depth: 0,
+/// Parses a decimal or `0x`/`-0x` hex integer constant from `## Constants`.
+pub(crate) fn parse_int_constant(raw: &str) -> Result<i128, String> {
+    let s = raw.trim().replace('_', "");
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        i128::from_str_radix(hex, 16).map_err(|_| format!("invalid hex constant '{raw}'"))
+    } else if let Some(hex) = s.strip_prefix("-0x").or_else(|| s.strip_prefix("-0X")) {
+        let v =
+            i128::from_str_radix(hex, 16).map_err(|_| format!("invalid hex constant '{raw}'"))?;
+        Ok(-v)
+    } else {
+        s.parse::<i128>()
+            .map_err(|_| format!("non-integer constant '{raw}'"))
     }
 }

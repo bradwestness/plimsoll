@@ -1,4 +1,4 @@
-//! Closed-world Mermaid `stateDiagram-v2` FSM verifier (`verifiedmark-rust/0.1` §5).
+//! Closed-world Mermaid `stateDiagram-v2` FSM verifier (`verifiedmark-rust/0.2` §5).
 //!
 //! Validates determinism, reachability, dead-end soundness, 1-to-1 Rust `enum` completeness,
 //! and exhaustive Z3 transition equivalence for `(State, Event) -> bool | Option<State> | Result<State, E>`.
@@ -425,7 +425,7 @@ pub fn verify_state_machine(
                 )
                 .with_spec(spec_path)
                 .with_target(target_name)
-                .with_witness(witness),
+                .with_witness(crate::spec::Witness::from_string_map("fsm", witness)),
             );
         }
         Z3Verdict::Unknown(reason) => {

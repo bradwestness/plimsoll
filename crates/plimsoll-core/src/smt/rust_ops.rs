@@ -209,7 +209,7 @@ fn try_lower_negated_int_lit(
     let val: i128 = format!("-{}", i.base10_digits())
         .parse()
         .map_err(|e| format!("invalid negated integer literal: {e}"))?;
-    let kind = infer_int_kind(i.suffix(), expected);
+    let kind = infer_int_kind(i.suffix(), expected, ctx.ptr_bits);
     if !kind.signed {
         return Err("unary `-` requires signed integer".to_string());
     }

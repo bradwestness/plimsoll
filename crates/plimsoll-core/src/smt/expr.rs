@@ -1,4 +1,4 @@
-//! Recursive-descent parser for VerifiedMark Core `v0.1` + Rust Profile contract expressions.
+//! Recursive-descent parser for VerifiedMark Core `v0.2` + Rust Profile contract expressions.
 //!
 //! Follows the exact operator precedence table in `SPEC.md` §6.3.
 
@@ -172,10 +172,7 @@ impl ExprParser {
 
     fn parse_implies(&mut self) -> Result<ContractExpr, String> {
         let lhs = self.parse_or()?;
-        if self.eat_kw("implies") || matches!(self.peek(), Token::FatArrow) {
-            if matches!(self.peek(), Token::FatArrow) {
-                self.advance();
-            }
+        if self.eat_kw("implies") {
             let rhs = self.parse_implies()?;
             return Ok(Self::bin(BinOp::Implies, lhs, rhs));
         }
@@ -184,10 +181,7 @@ impl ExprParser {
 
     fn parse_or(&mut self) -> Result<ContractExpr, String> {
         let mut lhs = self.parse_and()?;
-        while self.eat_kw("or") || matches!(self.peek(), Token::PipePipe) {
-            if matches!(self.peek(), Token::PipePipe) {
-                self.advance();
-            }
+        while self.eat_kw("or") {
             let rhs = self.parse_and()?;
             lhs = Self::bin(BinOp::Or, lhs, rhs);
         }
@@ -196,10 +190,7 @@ impl ExprParser {
 
     fn parse_and(&mut self) -> Result<ContractExpr, String> {
         let mut lhs = self.parse_equality()?;
-        while self.eat_kw("and") || matches!(self.peek(), Token::AmpAmp) {
-            if matches!(self.peek(), Token::AmpAmp) {
-                self.advance();
-            }
+        while self.eat_kw("and") {
             let rhs = self.parse_equality()?;
             lhs = Self::bin(BinOp::And, lhs, rhs);
         }
@@ -358,10 +349,7 @@ impl ExprParser {
     }
 
     fn parse_unary(&mut self) -> Result<ContractExpr, String> {
-        if matches!(self.peek(), Token::Bang) || self.eat_kw("not") {
-            if matches!(self.peek(), Token::Bang) {
-                self.advance();
-            }
+        if self.eat_kw("not") {
             let expr = self.parse_unary()?;
             return Ok(ContractExpr::Unary {
                 op: UnaryOp::Not,

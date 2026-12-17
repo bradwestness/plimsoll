@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark light" />
   <title>Plimsoll — Spec-Driven Formal Verification for Rust</title>
-  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.1) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
+  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.2) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
   <meta name="author" content="Brad Westness" />
   <link rel="canonical" href="https://plimsoll.westness.cc/" />
   <meta name="theme-color" content="#102030" media="(prefers-color-scheme: dark)" />
@@ -31,7 +31,7 @@
     "codeRepository": "https://github.com/bradwestness/plimsoll",
     "programmingLanguage": "Rust",
     "license": "https://opensource.org/licenses/MIT",
-    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.1) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
+    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.2) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
     "author": {
       "@type": "Person",
       "name": "Brad Westness",
@@ -239,7 +239,7 @@
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Profile</span>
-                <span class="tb-value">verifiedmark-rust/0.1</span>
+                <span class="tb-value">verifiedmark-rust/0.2</span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Core Runtime Deps</span>
@@ -342,7 +342,7 @@
               </div>
               <p>
                 SHA-256 content-addressed proofs persist in <code>.plimsoll-cache/</code>,
-                <code>cargo plimsoll verify --json</code> emits canonical <code>verifiedmark-report/0.1</code>,
+                <code>cargo plimsoll verify --json</code> emits canonical <code>verifiedmark-report/0.2</code>,
                 and <code>cargo plimsoll mcp</code> exposes a live agent verification oracle.
               </p>
             </article>
@@ -449,12 +449,12 @@ cargo plimsoll init --sample
 <span class="tok-cm"># Run capability checks, Z3 formal proofs, and Mermaid FSM verification</span>
 cargo plimsoll verify ./crates
 
-<span class="tok-cm"># Emit canonical verifiedmark-report/0.1 JSON for CI or coding agents</span>
+<span class="tok-cm"># Emit canonical verifiedmark-report/0.2 JSON for CI or coding agents</span>
 cargo plimsoll verify ./crates --json</code></pre>
 
           <aside class="callout-note">
             <p>
-              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>verifiedmark-rust/0.1</code>):</strong>
+              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>verifiedmark-rust/0.2</code>):</strong>
               Plimsoll shares its open specification standard with
               <a href="https://floorplan.westness.cc/"><strong>Floorplan</strong></a> (.NET / C#) and
               <a href="https://terrane.westness.cc/"><strong>Terrane</strong></a> (WebAssembly).

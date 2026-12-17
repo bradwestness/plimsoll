@@ -1,4 +1,4 @@
-//! Zero-bloat `#![no_std]` test-harness crate for **Plimsoll** (`verifiedmark-rust/0.1`).
+//! Zero-bloat `#![no_std]` test-harness crate for **Plimsoll** (`verifiedmark-rust/0.2`).
 //!
 //! Verified Rust cores need **zero** runtime dependencies on `plimsoll`—add `plimsoll`
 //! under `[dev-dependencies]` to compile inline Markdown example tables into native

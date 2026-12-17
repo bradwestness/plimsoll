@@ -362,7 +362,7 @@ impl LowerCtx<'_> {
             return Ok(val.clone());
         }
         if let Some(&cval) = self.constants.get(&joined) {
-            let kind = infer_int_kind("", expected);
+            let kind = infer_int_kind("", expected, self.ptr_bits);
             if expected.is_some() || is_bv_mode(self.overflow) {
                 validate_int_literal(kind, cval)?;
             }

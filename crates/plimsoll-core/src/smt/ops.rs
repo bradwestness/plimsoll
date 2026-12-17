@@ -123,7 +123,7 @@ pub fn emit_int_binop(
             })
         }
         "&" | "|" | "^" | "<<" | ">>" => Err(format!(
-            "bitwise/shift operator '{op}' requires '- Overflow: bv' (or bv32/bv64) under '## Limits' (fail-closed)"
+            "bitwise/shift operator '{op}' requires '- Overflow: bv' under '## Limits' (fail-closed)"
         )),
         _ => Err(format!("unsupported integer operator '{op}'")),
     }

@@ -5,10 +5,15 @@ use std::collections::BTreeMap;
 use syn::Expr;
 
 use crate::analyzer::ParsedModule;
+use crate::limits::can_tighten_pointer_width;
+use crate::manifest::compose::pointer_width_code;
 use crate::smt::expr::parse_contract_expr;
 use crate::smt::imports::intra_module_reaches;
+use crate::smt::invariants::{
+    DeferredAssumptions, collect_returned_invariants, discharge_arg_invariants,
+};
 use crate::smt::lower::LowerCtx;
-use crate::smt::ops::{conjoin_guard, emit_congruence_axioms, guard_assumption, push_obligation};
+use crate::smt::ops::{emit_congruence_axioms, guard_assumption, push_obligation};
 use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal};
 use crate::smt::value::same_rust_type;
@@ -59,9 +64,10 @@ pub fn lower_verified_fn_call(
         ));
     }
 
-    let callee_pw = callee.spec.limits.pointer_width;
+    let callee_pw = ctx.pointer_width();
     let ret_ty = RustType::parse(&callee.spec_fn.return_type, callee.module, callee_pw)?;
 
+    let mut param_types = Vec::with_capacity(args.len());
     let mut lowered_args = Vec::with_capacity(args.len());
     let mut callee_vars = BTreeMap::new();
     for (param, arg_expr) in callee.spec_fn.parameters.iter().zip(args.iter()) {
@@ -86,6 +92,7 @@ pub fn lower_verified_fn_call(
             ));
         }
         callee_vars.insert(param.name.clone(), arg_val.clone());
+        param_types.push(param_ty);
         lowered_args.push(arg_val);
     }
 
@@ -96,7 +103,21 @@ pub fn lower_verified_fn_call(
 
     // 1. Discharge callee's `- Given` preconditions and argument struct `## Invariants`
     //    BEFORE assuming any callee postconditions (anti-circularity watermark!).
-    discharge_callee_preconditions(ctx, &callee, &callee_contract_ctx, &callee_vars)?;
+    let callee_args: Vec<(&str, &RustType, &SmtVal)> = callee
+        .spec_fn
+        .parameters
+        .iter()
+        .zip(param_types.iter())
+        .zip(lowered_args.iter())
+        .map(|((p, ty), val)| (p.name.as_str(), ty, val))
+        .collect();
+    discharge_callee_preconditions(
+        ctx,
+        &callee,
+        &callee_contract_ctx,
+        &callee_vars,
+        &callee_args,
+    )?;
 
     // Record watermark: all obligations emitted up to here can ONLY see assumptions
     // that existed strictly BEFORE this call's postconditions are assumed.
@@ -129,13 +150,7 @@ pub fn lower_verified_fn_call(
 
     // 4. Assume callee postconditions (`- When ... returns ...`, `- Returns ...`, and
     //    returned struct `## Invariants`), guarded by the active `ctx.path_cond`.
-    assume_callee_postconditions(
-        ctx,
-        &callee,
-        &callee_contract_ctx,
-        &mut callee_vars,
-        &ret_val,
-    )?;
+    assume_callee_postconditions(ctx, &callee, &callee_contract_ctx, &callee_vars, &ret_val)?;
 
     Ok(Some(ret_val))
 }
@@ -283,12 +298,13 @@ fn validate_callee_soundness(
             resolved_path, callee.spec.limits.overflow, ctx.overflow
         ));
     }
-    if callee.spec.limits.pointer_width != ctx.pointer_width() {
+    if !can_tighten_pointer_width(
+        pointer_width_code(ctx.spec.limits.pointer_width),
+        pointer_width_code(callee.spec.limits.pointer_width),
+    ) {
         return Err(format!(
             "cannot call '{}' with incompatible pointer width ({:?} vs caller {:?}; fail-closed)",
-            resolved_path,
-            callee.spec.limits.pointer_width,
-            ctx.pointer_width()
+            resolved_path, callee.spec.limits.pointer_width, ctx.spec.limits.pointer_width
         ));
     }
     if ctx.panic_mode == PanicMode::Forbid && callee.spec.limits.panic != PanicMode::Forbid {
@@ -304,6 +320,7 @@ fn discharge_callee_preconditions(
     callee: &ResolvedCallee<'_>,
     callee_ctx: &LowerCtx<'_>,
     callee_vars: &BTreeMap<String, SmtVal>,
+    callee_args: &[(&str, &RustType, &SmtVal)],
 ) -> Result<(), String> {
     for contract in &callee.spec_fn.contracts {
         if contract.kind != SpecContractKind::Given {
@@ -337,129 +354,101 @@ fn discharge_callee_preconditions(
         );
     }
 
-    for (pname, pval) in callee_vars {
-        if let SmtVal::Struct { name, fields } = pval {
-            for inv in &callee.spec.invariants {
-                if inv.type_name == *name {
-                    let parsed = parse_contract_expr(&inv.expression)?;
-                    let mut sub_obls = Vec::new();
-                    let val = callee_ctx.lower_contract(
-                        &parsed,
-                        fields,
-                        Some(&RustType::Bool),
-                        &ctx.path_cond,
-                        &mut sub_obls,
-                    )?;
-                    let (_, smt) = val.as_scalar()?;
-                    ctx.obligations.extend(sub_obls);
-                    push_obligation(
-                        &mut ctx.obligations,
-                        &ctx.path_cond,
-                        format!(
-                            "invariant '{}' on argument '{pname}' of '{}'",
-                            inv.type_name, callee.spec_fn.name
-                        ),
-                        smt.to_string(),
-                    );
-                }
-            }
-        }
-    }
-    Ok(())
+    discharge_arg_invariants(
+        ctx,
+        callee.spec,
+        callee_ctx,
+        &callee.spec_fn.name,
+        callee.is_same_module,
+        callee_args,
+    )
 }
 
 fn assume_callee_postconditions(
     ctx: &mut LowerCtx<'_>,
     callee: &ResolvedCallee<'_>,
     callee_ctx: &LowerCtx<'_>,
-    callee_vars: &mut BTreeMap<String, SmtVal>,
+    callee_vars: &BTreeMap<String, SmtVal>,
     ret_val: &SmtVal,
 ) -> Result<(), String> {
-    callee_vars.insert("result".to_string(), ret_val.clone());
+    let mut post_vars = callee_vars.clone();
+    post_vars.insert("result".to_string(), ret_val.clone());
 
+    let mut deferred: DeferredAssumptions = Vec::new();
     for contract in &callee.spec_fn.contracts {
         match contract.kind {
             SpecContractKind::Given => {}
             SpecContractKind::Returns => {
                 let parsed = parse_contract_expr(&contract.expression)?;
-                let mut ignored_obls = Vec::new();
+                let mut post_obls = Vec::new();
                 let val = callee_ctx.lower_contract(
                     &parsed,
-                    callee_vars,
+                    &post_vars,
                     Some(&RustType::Bool),
                     &ctx.path_cond,
-                    &mut ignored_obls,
+                    &mut post_obls,
                 )?;
                 let (_, smt) = val.as_scalar()?;
-                ctx.extra_assumptions
-                    .push(guard_assumption(&ctx.path_cond, smt));
+                let assumption = guard_assumption(&ctx.path_cond, smt);
+                if post_obls.is_empty() {
+                    ctx.extra_assumptions.push(assumption);
+                } else {
+                    deferred.push((assumption, post_obls));
+                }
             }
             SpecContractKind::WhenReturns => {
                 let cond_raw = contract.condition.as_deref().unwrap_or("true");
                 let parsed_c = parse_contract_expr(cond_raw)?;
-                let mut ignored_obls = Vec::new();
+                let mut post_obls = Vec::new();
+                // `result` is strictly out of scope inside `- When` conditions (`SPEC.md` §6.2).
                 let cval = callee_ctx.lower_contract(
                     &parsed_c,
                     callee_vars,
                     Some(&RustType::Bool),
                     &ctx.path_cond,
-                    &mut ignored_obls,
+                    &mut post_obls,
                 )?;
                 let (_, csmt) = cval.as_scalar()?;
+                let full_guard = ctx.and_path(csmt);
                 let parsed_p = parse_contract_expr(&contract.expression)?;
                 let pval = callee_ctx.lower_contract(
                     &parsed_p,
-                    callee_vars,
+                    &post_vars,
                     Some(&RustType::Bool),
-                    &ctx.path_cond,
-                    &mut ignored_obls,
+                    &full_guard,
+                    &mut post_obls,
                 )?;
                 let (_, psmt) = pval.as_scalar()?;
-                let full_guard = ctx.and_path(csmt);
-                ctx.extra_assumptions
-                    .push(guard_assumption(&full_guard, psmt));
-            }
-        }
-    }
-
-    // Assume `## Invariants` on returned structs (direct, `Option::Some`, or `Result::Ok`).
-    assume_returned_invariants(ctx, callee, callee_ctx, ret_val, &ctx.path_cond.clone())
-}
-
-fn assume_returned_invariants(
-    ctx: &mut LowerCtx<'_>,
-    callee: &ResolvedCallee<'_>,
-    callee_ctx: &LowerCtx<'_>,
-    val: &SmtVal,
-    guard: &str,
-) -> Result<(), String> {
-    match val {
-        SmtVal::Struct { name, fields } => {
-            for inv in &callee.spec.invariants {
-                if inv.type_name == *name {
-                    let parsed = parse_contract_expr(&inv.expression)?;
-                    let mut ignored_obls = Vec::new();
-                    let ival = callee_ctx.lower_contract(
-                        &parsed,
-                        fields,
-                        Some(&RustType::Bool),
-                        guard,
-                        &mut ignored_obls,
-                    )?;
-                    let (_, smt) = ival.as_scalar()?;
-                    ctx.extra_assumptions.push(guard_assumption(guard, smt));
+                let assumption = guard_assumption(&full_guard, psmt);
+                if post_obls.is_empty() {
+                    ctx.extra_assumptions.push(assumption);
+                } else {
+                    deferred.push((assumption, post_obls));
                 }
             }
-            Ok(())
         }
-        SmtVal::Option { is_some, value, .. } => {
-            let sub_guard = conjoin_guard(guard, is_some);
-            assume_returned_invariants(ctx, callee, callee_ctx, value, &sub_guard)
-        }
-        SmtVal::Result { is_ok, ok, .. } => {
-            let sub_guard = conjoin_guard(guard, is_ok);
-            assume_returned_invariants(ctx, callee, callee_ctx, ok, &sub_guard)
-        }
-        _ => Ok(()),
     }
+
+    // Collect `## Invariants` on returned structs (direct, `Option::Some`, or `Result::Ok`),
+    // covering callee invariants (and resolved imported invariants for same-module callees).
+    let path_cond = ctx.path_cond.clone();
+    let mut inv_assumptions = Vec::new();
+    collect_returned_invariants(
+        ctx,
+        callee.spec,
+        callee_ctx,
+        ret_val,
+        &path_cond,
+        &mut inv_assumptions,
+        &mut deferred,
+    )?;
+    ctx.extra_assumptions.extend(inv_assumptions);
+
+    for (assumption, obls) in deferred {
+        ctx.obligations.extend(obls);
+        ctx.call_assumption_starts
+            .push((ctx.obligations.len(), ctx.extra_assumptions.len()));
+        ctx.extra_assumptions.push(assumption);
+    }
+    Ok(())
 }

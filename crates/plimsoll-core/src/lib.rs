@@ -1,7 +1,7 @@
-//! Core verification engine for **Plimsoll** (`verifiedmark-core/0.1` + `verifiedmark-rust/0.1`).
+//! Core verification engine for **Plimsoll** (`verifiedmark-core/0.2` + `verifiedmark-rust/0.2`).
 //!
 //! Provides:
-//! - [`spec`] — `*.rs.v.md` specification parser and canonical `verifiedmark-report/0.1` types.
+//! - [`spec`] — `*.rs.v.md` specification parser and canonical `verifiedmark-report/0.2` types.
 //! - [`analyzer`] — `syn`-based Rust capability confinement, purity, and export parity checks.
 //! - [`smt`] — Contract parser, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM prover,
 //!   and SHA-256 disk-cached Z3 solver bridge.
@@ -27,13 +27,13 @@ plimsoll::spec_tests!("src/limits.rs.v.md", crate::limits);
 plimsoll::spec_tests!("src/smt/policy.rs.v.md", crate::smt::policy);
 
 /// Canonical VerifiedMark Rust profile identifier.
-pub const PROFILE_ID: &str = "verifiedmark-rust/0.1";
+pub const PROFILE_ID: &str = "verifiedmark-rust/0.2";
 
 /// Canonical VerifiedMark report JSON schema version.
-pub const REPORT_SCHEMA_VERSION: &str = "verifiedmark-report/0.1";
+pub const REPORT_SCHEMA_VERSION: &str = "verifiedmark-report/0.2";
 
 /// Canonical VerifiedMark AST JSON schema version.
-pub const AST_SCHEMA_VERSION: &str = "verifiedmark-ast/0.1";
+pub const AST_SCHEMA_VERSION: &str = "verifiedmark-ast/0.2";
 
 /// Top-level error type for Plimsoll verification engine operations.
 #[derive(Debug, thiserror::Error)]

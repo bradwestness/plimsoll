@@ -1,23 +1,58 @@
-//! Stdio JSON-RPC 2.0 MCP oracle server conforming to VerifiedMark `ORACLE.md`.
+//! Stdio JSON-RPC 2.0 MCP oracle server conforming to VerifiedMark `ORACLE.md` (`v0.2`).
 
+use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 
 use crate::pipeline::{VerifyOptions, verify_paths};
 use crate::smt::{Z3Config, Z3ProvisionEnv, resolve_z3};
-use crate::spec::parse_document;
+use crate::spec::{OverflowMode, VerifyReport, parse_document};
 use crate::{AST_SCHEMA_VERSION, PROFILE_ID, PlimsollError};
 
-/// Returns the concise Markdown authoring guide for Plimsoll (`verifiedmark-rust/0.1`).
+/// Returns the concise Markdown authoring guide for Plimsoll (`verifiedmark-rust/0.2`).
 pub fn guide_markdown() -> &'static str {
-    "# Plimsoll Agent Guide (`verifiedmark-rust/0.1`)\n\n\
-     1. Author or update `<module>.rs.v.md` FIRST (capabilities, limits, contracts, Mermaid FSM, examples).\n\
-     2. Implement the verified Rust module directly in the paired `<module>.rs` file (standard `pub mod <module>;`—zero attributes or runtime dependencies required).\n\
-     3. Under `- Only: pure`, never use `unsafe`, ambient `std::{fs,net,io,env,process,time,thread}`, `println!`, interior-mutable `static`s, or default-RandomState `HashMap`/`HashSet` (use `BTreeMap`/`BTreeSet`).\n\
-     4. Under `- Panic: forbid` (default), prove `.unwrap()`, `.expect()`, division, shift bounds, and `panic!()` unreachable.\n\
-     5. Run `cargo plimsoll setup` (or let `verify` auto-provision pinned Z3 into `~/.plimsoll/tools/z3/`), add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!`, and run `cargo plimsoll verify <path> --json` and `cargo test` until `passed == true`.\n"
+    guide_markdown_for_topic("all")
+}
+
+/// Returns the version-locked authoring reference for a specific `verifiedmark_guide` topic
+/// (`"all"`, `"spec"`, `"contracts"`, or `"workflow"`).
+pub fn guide_markdown_for_topic(topic: &str) -> &'static str {
+    match topic {
+        "spec" => {
+            "# Plimsoll Spec Structure (`verifiedmark-rust/0.2`)\n\n\
+            - Sections: `## Permissions` (`Only:`/`Allow:`/`Deny:`), `## Constants`, `## Invariants`, \
+              `## Limits` (`Overflow: checked|unbounded|bv`, `Panic: forbid|allow`, `Pointer width: 64|32|portable`), \
+              `## Implements`, `## Imports`, `## Bindings`, `## Dependencies`, `## State Machine`, \
+              and at most one of `## Behavior`, `## Interface`, or `## Tests`.\n\
+            - Capabilities: `pure`, `alloc`, `io`, `clock`, `rng`, `async`, `fs`, `http`, `db`, `net`, \
+              plus Rust tokens `unsafe`, `env`, `process`, `threads`.\n"
+        }
+        "contracts" => {
+            "# Plimsoll Contracts (`verifiedmark-rust/0.2`)\n\n\
+            - Clauses: `- Given <expr>`, `- Returns <expr>`, `- When <cond>, returns <post>` (backtick-quoted).\n\
+            - `result` is out of scope in `- Given` and `- When` conditions.\n\
+            - Logical operators: `not`, `and`, `or`, `implies` (never `!`, `&&`, `||`, `=>`).\n\
+            - Portable string predicates: `is_empty`, `starts_with`, `ends_with`, `contains`, `is_ascii`, \
+              `is_ascii_printable`, `is_ascii_alphanumeric`, `has_control_chars`.\n"
+        }
+        "workflow" => {
+            "# Plimsoll Workflow (`verifiedmark-rust/0.2`)\n\n\
+            1. Update `<module>.rs.v.md` first before editing `<module>.rs`.\n\
+            2. Add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!` (zero runtime dep).\n\
+            3. Run `verifiedmark_parse` -> `verifiedmark_prove_fn` -> `verifiedmark_verify` until `passed == true`.\n\
+            4. Run `cargo test` to execute inline GFM example tables.\n"
+        }
+        _ => {
+            "# Plimsoll Agent Guide (`verifiedmark-rust/0.2`)\n\n\
+            1. Author or update `<module>.rs.v.md` FIRST (capabilities, limits, contracts, `## State Machine`, examples).\n\
+            2. Implement the verified Rust module in the paired `<module>.rs` file (standard `pub mod <module>;`, zero runtime dependency).\n\
+            3. Under `- Only: pure`, never use `unsafe`, ambient `std::{fs,net,io,env,process,time,thread}`, `println!`, interior-mutable `static`s, or default-RandomState `HashMap`/`HashSet` (use `BTreeMap`/`BTreeSet`).\n\
+            4. Under `- Panic: forbid` (default), prove `.unwrap()`, `.expect()`, division, shift bounds, and `panic!()` unreachable.\n\
+            5. Run `cargo plimsoll setup`, add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!`, and run `cargo plimsoll verify <path> --json` and `cargo test` until `passed == true`.\n"
+        }
+    }
 }
 
 /// Runs the newline-delimited JSON-RPC 2.0 MCP server on `reader` / `writer`.
@@ -69,36 +104,7 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
             "capabilities": { "tools": {} },
             "serverInfo": { "name": "plimsoll", "version": env!("CARGO_PKG_VERSION") }
         }),
-        "tools/list" => json!({
-            "tools": [
-                {
-                    "name": "verifiedmark_verify",
-                    "description": "Verify one or more *.rs.v.md paths and return canonical verifiedmark-report/0.1 JSON.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": {
-                            "path": { "type": "string" },
-                            "check_only": { "type": "boolean" }
-                        },
-                        "required": ["path"]
-                    }
-                },
-                {
-                    "name": "verifiedmark_parse",
-                    "description": "Parse a VerifiedMark *.rs.v.md document into verifiedmark-ast/0.1 JSON.",
-                    "inputSchema": {
-                        "type": "object",
-                        "properties": { "markdown": { "type": "string" } },
-                        "required": ["markdown"]
-                    }
-                },
-                {
-                    "name": "verifiedmark_guide",
-                    "description": "Return the concise Plimsoll Rust Profile authoring guide.",
-                    "inputSchema": { "type": "object", "properties": {} }
-                }
-            ]
-        }),
+        "tools/list" => tools_list_payload(),
         "tools/call" => dispatch_tool_call(&params),
         _ => {
             return Some(json!({
@@ -112,56 +118,352 @@ pub fn handle_rpc_request(req: &Value) -> Option<Value> {
     Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }))
 }
 
+fn tools_list_payload() -> Value {
+    let overflow_schema = json!({
+        "type": "string",
+        "enum": ["unbounded", "checked", "bv"]
+    });
+    json!({
+        "tools": [
+            {
+                "name": "verifiedmark_verify",
+                "description": "Run the full VerifiedMark verification pipeline on a spec file or workspace directory and return verifiedmark-report/0.2 JSON.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["path"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "path": { "type": "string", "minLength": 1 },
+                        "implementation_path": { "type": "string", "minLength": 1 },
+                        "overflow": overflow_schema,
+                        "seed": { "type": "integer", "minimum": 0 },
+                        "no_cache": { "type": "boolean", "default": false }
+                    }
+                }
+            },
+            {
+                "name": "verifiedmark_prove_fn",
+                "description": "Run fast targeted SMT proving for one or more functions in a specification/implementation pair and return verifiedmark-report/0.2 JSON.",
+                "inputSchema": {
+                    "type": "object",
+                    "required": ["path"],
+                    "additionalProperties": false,
+                    "properties": {
+                        "path": { "type": "string", "minLength": 1 },
+                        "function": { "type": "string", "minLength": 1 },
+                        "functions": {
+                            "type": "array",
+                            "items": { "type": "string", "minLength": 1 },
+                            "minItems": 1
+                        },
+                        "overflow": overflow_schema,
+                        "no_cache": { "type": "boolean", "default": false }
+                    }
+                }
+            },
+            {
+                "name": "verifiedmark_parse",
+                "description": "Parse a VerifiedMark specification (from disk or inline Markdown) into verifiedmark-ast/0.2 JSON without invoking SMT solvers.",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "path": { "type": "string", "minLength": 1 },
+                        "markdown": { "type": "string", "minLength": 1 }
+                    },
+                    "oneOf": [
+                        { "required": ["path"] },
+                        { "required": ["markdown"] }
+                    ]
+                }
+            },
+            {
+                "name": "verifiedmark_guide",
+                "description": "Return the version-locked Core and Rust Profile authoring reference for coding agents.",
+                "inputSchema": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "properties": {
+                        "topic": {
+                            "type": "string",
+                            "enum": ["all", "spec", "contracts", "workflow"],
+                            "default": "all"
+                        }
+                    }
+                }
+            }
+        ]
+    })
+}
+
 fn dispatch_tool_call(params: &Value) -> Value {
     let name = params.get("name").and_then(Value::as_str).unwrap_or("");
     let args = params
         .get("arguments")
         .cloned()
         .unwrap_or_else(|| json!({}));
+    let Some(obj) = args.as_object() else {
+        return tool_text("tool arguments must be a JSON object", true);
+    };
     match name {
-        "verifiedmark_guide" => tool_text(guide_markdown(), false),
-        "verifiedmark_parse" => {
-            let md = args.get("markdown").and_then(Value::as_str).unwrap_or("");
-            let parsed = parse_document(md, None);
-            let payload = json!({
-                "schema_version": AST_SCHEMA_VERSION,
-                "profile": PROFILE_ID,
-                "passed": parsed.passed(),
-                "spec": parsed.spec,
-                "diagnostics": parsed.diagnostics,
-            });
-            tool_text(&payload.to_string(), !parsed.passed())
-        }
-        "verifiedmark_verify" => {
-            let path = args.get("path").and_then(Value::as_str).unwrap_or(".");
-            let check_only = args
-                .get("check_only")
-                .and_then(Value::as_bool)
-                .unwrap_or(false);
-            let mut z3 = Z3Config::default();
-            if !check_only {
-                let env = Z3ProvisionEnv::from_system();
-                let resolved = resolve_z3(true, false, None, &env);
-                if let Some(bin) = resolved.executable_path {
-                    z3.binary = bin;
-                } else {
-                    let msg = resolved
-                        .error
-                        .unwrap_or_else(|| "Z3 solver is unavailable".to_string());
-                    return tool_text(&format!("verification error: {msg}"), true);
-                }
-            }
-            let opts = VerifyOptions { z3, check_only };
-            match verify_paths(&[PathBuf::from(path)], &opts) {
-                Ok(report) => {
-                    let body = serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());
-                    tool_text(&body, !report.passed)
-                }
-                Err(err) => tool_text(&format!("verification error: {err}"), true),
-            }
-        }
+        "verifiedmark_guide" => call_guide(obj),
+        "verifiedmark_parse" => call_parse(obj),
+        "verifiedmark_verify" => call_verify(obj),
+        "verifiedmark_prove_fn" => call_prove_fn(obj),
         _ => tool_text(&format!("unknown tool '{name}'"), true),
     }
+}
+
+fn check_allowed_keys(obj: &Map<String, Value>, allowed: &[&str]) -> Result<(), String> {
+    for key in obj.keys() {
+        if !allowed.contains(&key.as_str()) {
+            return Err(format!("unexpected argument '{key}'"));
+        }
+    }
+    Ok(())
+}
+
+fn call_guide(obj: &Map<String, Value>) -> Value {
+    if let Err(msg) = check_allowed_keys(obj, &["topic"]) {
+        return tool_text(&msg, true);
+    }
+    let topic = match obj.get("topic") {
+        None => "all",
+        Some(v) => match v.as_str() {
+            Some(t @ ("all" | "spec" | "contracts" | "workflow")) => t,
+            _ => {
+                return tool_text(
+                    "invalid 'topic'; expected all, spec, contracts, or workflow",
+                    true,
+                );
+            }
+        },
+    };
+    let payload = json!({
+        "profile": PROFILE_ID,
+        "topic": topic,
+        "markdown": guide_markdown_for_topic(topic),
+    });
+    tool_text(&payload.to_string(), false)
+}
+
+fn call_parse(obj: &Map<String, Value>) -> Value {
+    if let Err(msg) = check_allowed_keys(obj, &["path", "markdown"]) {
+        return tool_text(&msg, true);
+    }
+    let path_arg = obj
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let md_arg = obj
+        .get("markdown")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty());
+    let (md, path_opt) = match (path_arg, md_arg) {
+        (Some(p), None) => match std::fs::read_to_string(p) {
+            Ok(text) => (text, Some(p)),
+            Err(err) => return tool_text(&format!("failed to read '{p}': {err}"), true),
+        },
+        (None, Some(m)) => (m.to_string(), None),
+        _ => {
+            return tool_text(
+                "verifiedmark_parse requires exactly one non-empty 'path' or 'markdown' argument",
+                true,
+            );
+        }
+    };
+    let parsed = parse_document(&md, path_opt);
+    let mut payload = Map::new();
+    payload.insert("schema_version".to_string(), json!(AST_SCHEMA_VERSION));
+    payload.insert("profile".to_string(), json!(PROFILE_ID));
+    payload.insert("passed".to_string(), json!(parsed.passed()));
+    if let Some(spec) = parsed.spec
+        && let Ok(spec_val) = serde_json::to_value(spec)
+    {
+        payload.insert("spec".to_string(), spec_val);
+    }
+    payload.insert(
+        "diagnostics".to_string(),
+        serde_json::to_value(parsed.diagnostics).unwrap_or_else(|_| json!([])),
+    );
+    tool_text(&Value::Object(payload).to_string(), false)
+}
+
+fn parse_overflow_arg(obj: &Map<String, Value>) -> Result<Option<OverflowMode>, String> {
+    let Some(val) = obj.get("overflow") else {
+        return Ok(None);
+    };
+    match val.as_str() {
+        Some("checked") => Ok(Some(OverflowMode::Checked)),
+        Some("unbounded") => Ok(Some(OverflowMode::Unbounded)),
+        Some("bv") => Ok(Some(OverflowMode::Bv)),
+        _ => Err("invalid 'overflow'; expected 'checked', 'unbounded', or 'bv'".to_string()),
+    }
+}
+
+fn resolve_z3_config(no_cache: bool) -> Result<Z3Config, Box<VerifyReport>> {
+    let mut z3 = Z3Config::default();
+    if no_cache {
+        z3.cache_dir = None;
+    }
+    let env = Z3ProvisionEnv::from_system();
+    let resolved = resolve_z3(true, false, None, &env);
+    if let Some(bin) = resolved.executable_path {
+        z3.binary = bin;
+        Ok(z3)
+    } else {
+        let msg = resolved
+            .error
+            .unwrap_or_else(|| "Z3 solver is unavailable".to_string());
+        Err(Box::new(VerifyReport::tool_error(msg)))
+    }
+}
+
+fn report_tool_result(report: &VerifyReport) -> Value {
+    let body = serde_json::to_string(report).unwrap_or_else(|_| "{}".to_string());
+    // ORACLE.md §2.1 #1: verification failure is data, not an RPC crash.
+    tool_text(&body, false)
+}
+
+fn call_verify(obj: &Map<String, Value>) -> Value {
+    if let Err(msg) = check_allowed_keys(
+        obj,
+        &[
+            "path",
+            "implementation_path",
+            "overflow",
+            "seed",
+            "no_cache",
+        ],
+    ) {
+        return tool_text(&msg, true);
+    }
+    let Some(path) = obj
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return tool_text(
+            "verifiedmark_verify requires a non-empty 'path' argument",
+            true,
+        );
+    };
+    let impl_path = match obj.get("implementation_path") {
+        None => None,
+        Some(v) => match v.as_str().filter(|s| !s.is_empty()) {
+            Some(p) => Some(PathBuf::from(p)),
+            None => return tool_text("'implementation_path' must be a non-empty string", true),
+        },
+    };
+    let overflow_override = match parse_overflow_arg(obj) {
+        Ok(v) => v,
+        Err(msg) => return tool_text(&msg, true),
+    };
+    let seed_override = match obj.get("seed") {
+        None => None,
+        Some(v) => match v.as_u64() {
+            Some(s) => Some(s),
+            None => return tool_text("'seed' must be a non-negative integer", true),
+        },
+    };
+    let no_cache = match obj.get("no_cache") {
+        None => false,
+        Some(v) => match v.as_bool() {
+            Some(b) => b,
+            None => return tool_text("'no_cache' must be a boolean", true),
+        },
+    };
+    let z3 = match resolve_z3_config(no_cache) {
+        Ok(cfg) => cfg,
+        Err(report) => return report_tool_result(&report),
+    };
+    let opts = VerifyOptions {
+        z3,
+        check_only: false,
+        implementation_path: impl_path,
+        overflow_override,
+        seed_override,
+        function_filter: None,
+    };
+    match verify_paths(&[PathBuf::from(path)], &opts) {
+        Ok(report) => report_tool_result(&report),
+        Err(err) => report_tool_result(&VerifyReport::tool_error(err.to_string())),
+    }
+}
+
+fn call_prove_fn(obj: &Map<String, Value>) -> Value {
+    if let Err(msg) = check_allowed_keys(
+        obj,
+        &["path", "function", "functions", "overflow", "no_cache"],
+    ) {
+        return tool_text(&msg, true);
+    }
+    let Some(raw_path) = obj
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+    else {
+        return tool_text(
+            "verifiedmark_prove_fn requires a non-empty 'path' argument",
+            true,
+        );
+    };
+    let mut filter = BTreeSet::new();
+    if let Some(f) = obj.get("function") {
+        let Some(name) = f.as_str().filter(|s| !s.is_empty()) else {
+            return tool_text("'function' must be a non-empty string", true);
+        };
+        filter.insert(name.to_string());
+    }
+    if let Some(arr) = obj.get("functions") {
+        let Some(items) = arr.as_array().filter(|a| !a.is_empty()) else {
+            return tool_text("'functions' must be a non-empty array of strings", true);
+        };
+        for item in items {
+            let Some(name) = item.as_str().filter(|s| !s.is_empty()) else {
+                return tool_text("'functions' items must be non-empty strings", true);
+            };
+            filter.insert(name.to_string());
+        }
+    }
+    let overflow_override = match parse_overflow_arg(obj) {
+        Ok(v) => v,
+        Err(msg) => return tool_text(&msg, true),
+    };
+    let no_cache = match obj.get("no_cache") {
+        None => false,
+        Some(v) => match v.as_bool() {
+            Some(b) => b,
+            None => return tool_text("'no_cache' must be a boolean", true),
+        },
+    };
+    let z3 = match resolve_z3_config(no_cache) {
+        Ok(cfg) => cfg,
+        Err(report) => return report_tool_result(&report),
+    };
+    let spec_path = resolve_spec_or_impl_path(Path::new(raw_path));
+    let opts = VerifyOptions {
+        z3,
+        check_only: false,
+        implementation_path: None,
+        overflow_override,
+        seed_override: None,
+        function_filter: (!filter.is_empty()).then_some(filter),
+    };
+    match verify_paths(&[spec_path], &opts) {
+        Ok(report) => report_tool_result(&report),
+        Err(err) => report_tool_result(&VerifyReport::tool_error(err.to_string())),
+    }
+}
+
+fn resolve_spec_or_impl_path(path: &Path) -> PathBuf {
+    if let Some(name) = path.file_name().and_then(|n| n.to_str())
+        && !name.ends_with(".rs.v.md")
+        && let Some(stem) = name.strip_suffix(".rs")
+    {
+        return path.with_file_name(format!("{stem}.rs.v.md"));
+    }
+    path.to_path_buf()
 }
 
 fn tool_text(text: &str, is_error: bool) -> Value {

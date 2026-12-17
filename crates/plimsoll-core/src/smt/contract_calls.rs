@@ -8,8 +8,9 @@ use crate::smt::expr::ContractExpr;
 use crate::smt::ops::push_obligation;
 use crate::smt::payload::{VariantPayloadType, construct_payload_variant, resolve_payload_variant};
 use crate::smt::slices::{
-    EMPTY_BYTES_SMT, check_dynamic_u8_range, lower_contract_u8_byte, smt_bv8_to_u8, smt_u8_to_bv8,
-    static_contract_int,
+    EMPTY_BYTES_SMT, check_dynamic_u8_range, lower_contract_u8_byte, smt_bv8_to_u8,
+    smt_has_control_chars_expr, smt_is_ascii_alphanumeric_expr, smt_is_ascii_printable_expr,
+    smt_u8_to_bv8, static_contract_int,
 };
 use crate::smt::types::{IntKind, RustType, is_bv_mode, smt_is_ascii_expr};
 use crate::smt::value::{SmtVal, types_compatible};
@@ -34,9 +35,16 @@ pub(crate) fn lower_contract_call(
         },
         "unwrap_or" if args.len() == 2 => lower_unwrap_or(scope, args, env),
         "tag" if args.len() == 1 => lower_tag_call(scope, &args[0], env),
-        "starts_with" | "ends_with" | "contains" | "is_empty" | "is_ascii" | "len" | "load_u8" => {
-            lower_seq_or_str_call(scope, name, args, env)
-        }
+        "starts_with"
+        | "ends_with"
+        | "contains"
+        | "is_empty"
+        | "is_ascii"
+        | "is_ascii_printable"
+        | "is_ascii_alphanumeric"
+        | "has_control_chars"
+        | "len"
+        | "load_u8" => lower_seq_or_str_call(scope, name, args, env),
         _ => lower_custom_ctor(scope, name, args, env),
     }
 }
@@ -220,11 +228,19 @@ fn lower_str_call(
                 expr,
             })
         }
-        "is_empty" | "is_ascii" if rest.is_empty() => {
-            let expr = if name == "is_empty" {
-                format!("(= {t_smt} \"\")")
-            } else {
-                smt_is_ascii_expr(t_smt)
+        "is_empty"
+        | "is_ascii"
+        | "is_ascii_printable"
+        | "is_ascii_alphanumeric"
+        | "has_control_chars"
+            if rest.is_empty() =>
+        {
+            let expr = match name {
+                "is_empty" => format!("(= {t_smt} \"\")"),
+                "is_ascii" => smt_is_ascii_expr(t_smt),
+                "is_ascii_printable" => smt_is_ascii_printable_expr(t_smt),
+                "is_ascii_alphanumeric" => smt_is_ascii_alphanumeric_expr(t_smt),
+                _ => smt_has_control_chars_expr(t_smt),
             };
             Ok(SmtVal::Scalar {
                 ty: RustType::Bool,

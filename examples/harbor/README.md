@@ -1,6 +1,6 @@
 # Harbor Checkout — Full-Stack Plimsoll Example
 
-**Harbor Checkout** is a three-crate reference application showing how **every layer** of a Rust application—pure domain specs, capability-confined service workflows, and the HTTP server adapter—can be verified mechanically with **Plimsoll** (`verifiedmark-rust/0.1`) with **zero runtime dependency on `plimsoll`**.
+**Harbor Checkout** is a three-crate reference application showing how **every layer** of a Rust application—pure domain specs, capability-confined service workflows, and the HTTP server adapter—can be verified mechanically with **Plimsoll** (`verifiedmark-rust/0.2`) with **zero runtime dependency on `plimsoll`**.
 
 ## Architecture
 
