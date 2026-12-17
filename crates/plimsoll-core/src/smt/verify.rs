@@ -104,11 +104,13 @@ pub fn verify_function(
         old_env: env.clone(),
         env,
         ret_type: ret_type.clone(),
+        self_type: impl_fn.self_type.clone(),
         path_cond: "true".to_string(),
         obligations: Vec::new(),
         early_returns: Vec::new(),
         shadow_stack: Vec::new(),
         terminated: false,
+        from_depth: 0,
     };
 
     // Validate every `## Invariants` type exists in the Rust module (fail-closed per Core §5.3).

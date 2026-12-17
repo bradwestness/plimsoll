@@ -20,3 +20,8 @@ pub fn frame_wire_size(payload_len: u64) -> Option<u64> {
         Some(payload_len + 2)
     }
 }
+
+/// Returns `true` iff `buf` is a RESP `+OK...\r\n` frame of at least 5 bytes.
+pub fn is_resp_simple_ok(buf: &[u8]) -> bool {
+    buf.len() >= 5 && buf.starts_with(b"+OK") && buf.ends_with(b"\r\n")
+}

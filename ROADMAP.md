@@ -3,7 +3,6 @@
 Forward-looking priorities for **Plimsoll** (`verifiedmark-rust/0.1`). Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md).
 
 ## Now
-- **Richer `syn` → SMT-LIB2 Lowering:** Expand lowering to full multi-arm `match` destructuring on arbitrary payload `enum`s, `?` early-return lowering with `From::from`, struct field updates, and `&[u8]` slice predicates (`starts_with`, `ends_with`, `contains`, `len`).
 - **`#### Scenario:` & `#### Fuzz` Execution Driver:** Automatically execute multi-step stateful scenarios against `plimsoll::sim::SimHost` and bounded seeded fuzz sweeps inside `cargo plimsoll verify`.
 
 ## Next

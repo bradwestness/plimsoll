@@ -3,6 +3,7 @@
 
 pub mod archive;
 pub mod calls;
+pub(crate) mod contract_calls;
 pub mod contract_lower;
 pub(crate) mod download;
 pub mod expr;
@@ -13,10 +14,14 @@ pub mod lower;
 pub mod manifest;
 pub(crate) mod model;
 pub mod ops;
+pub(crate) mod pat_match;
 pub mod pattern;
+pub mod payload;
 pub mod policy;
 pub mod provision;
 pub(crate) mod rust_ops;
+pub mod slices;
+pub(crate) mod structs;
 pub mod types;
 pub mod value;
 pub mod verify;

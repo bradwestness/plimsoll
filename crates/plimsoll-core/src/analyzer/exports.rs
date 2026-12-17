@@ -1,125 +1,14 @@
-//! Export signature parity, spec-driven visibility, and type/function collection from `syn::File`.
+//! Export signature parity and spec-driven public visibility verification (`export` stage).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use syn::{Attribute, Fields, FnArg, ImplItem, Item, ReturnType, Signature, Type, Visibility};
+use syn::{FnArg, ReturnType, Signature};
 
+pub use crate::analyzer::collect::{
+    CollectedFn, EnumVariantFields, EnumVariantInfo, FromImpl, ParsedModule, collect_module,
+    type_to_compact_string,
+};
 use crate::spec::{Diagnostic, DocumentKind, SpecDocument, SpecFunction};
-
-/// Collected Rust declarations from an implementation file (`<module>.rs`).
-#[derive(Debug, Clone)]
-pub struct ParsedModule {
-    /// Free functions keyed by name, and inherent methods keyed by `"Type::method"`.
-    pub functions: BTreeMap<String, CollectedFn>,
-    /// Declared unit enums mapped to their ordered variant names.
-    pub enums: BTreeMap<String, Vec<String>>,
-    /// Declared structs mapped to ordered `(field_name, type_string)` pairs.
-    pub structs: BTreeMap<String, Vec<(String, String)>>,
-    /// Declared integer `const` items mapped to their values.
-    pub consts: BTreeMap<String, i128>,
-}
-
-/// A parsed Rust function or inherent method collected for export and SMT checks.
-#[derive(Debug, Clone)]
-pub struct CollectedFn {
-    /// Canonical name (`fn_name` or `Type::method`).
-    pub name: String,
-    /// `true` if declared `pub`.
-    pub is_pub: bool,
-    /// Optional receiver type name for inherent methods (`impl Type`).
-    pub self_type: Option<String>,
-    /// Function signature.
-    pub sig: Signature,
-    /// Function body block.
-    pub block: syn::Block,
-}
-
-/// Collects functions, methods, structs, and enums from a `syn::File` (ignoring `#[cfg(test)]`).
-pub fn collect_module(file: &syn::File) -> ParsedModule {
-    let mut functions = BTreeMap::new();
-    let mut enums = BTreeMap::new();
-    let mut structs = BTreeMap::new();
-    let mut consts = BTreeMap::new();
-
-    for item in &file.items {
-        match item {
-            Item::Fn(func) if !is_cfg_test(&func.attrs) => {
-                let name = func.sig.ident.to_string();
-                functions.insert(
-                    name.clone(),
-                    CollectedFn {
-                        name,
-                        is_pub: matches!(func.vis, Visibility::Public(_)),
-                        self_type: None,
-                        sig: func.sig.clone(),
-                        block: (*func.block).clone(),
-                    },
-                );
-            }
-            Item::Impl(imp) if !is_cfg_test(&imp.attrs) && imp.trait_.is_none() => {
-                let ty_name = type_to_compact_string(&imp.self_ty);
-                for impl_item in &imp.items {
-                    if let ImplItem::Fn(m) = impl_item
-                        && !is_cfg_test(&m.attrs)
-                    {
-                        let full = format!("{ty_name}::{}", m.sig.ident);
-                        functions.insert(
-                            full.clone(),
-                            CollectedFn {
-                                name: full,
-                                is_pub: matches!(m.vis, Visibility::Public(_)),
-                                self_type: Some(ty_name.clone()),
-                                sig: m.sig.clone(),
-                                block: m.block.clone(),
-                            },
-                        );
-                    }
-                }
-            }
-            Item::Enum(en) if !is_cfg_test(&en.attrs) => {
-                let variants = en.variants.iter().map(|v| v.ident.to_string()).collect();
-                enums.insert(en.ident.to_string(), variants);
-            }
-            Item::Struct(st) if !is_cfg_test(&st.attrs) => {
-                let fields = match &st.fields {
-                    Fields::Named(named) => named
-                        .named
-                        .iter()
-                        .filter_map(|f| {
-                            Some((f.ident.as_ref()?.to_string(), type_to_compact_string(&f.ty)))
-                        })
-                        .collect(),
-                    Fields::Unnamed(unnamed) => unnamed
-                        .unnamed
-                        .iter()
-                        .enumerate()
-                        .map(|(i, f)| (i.to_string(), type_to_compact_string(&f.ty)))
-                        .collect(),
-                    Fields::Unit => Vec::new(),
-                };
-                structs.insert(st.ident.to_string(), fields);
-            }
-            Item::Const(c) if !is_cfg_test(&c.attrs) => {
-                if let syn::Expr::Lit(syn::ExprLit {
-                    lit: syn::Lit::Int(li),
-                    ..
-                }) = &*c.expr
-                    && let Ok(val) = li.base10_parse::<i128>()
-                {
-                    consts.insert(c.ident.to_string(), val);
-                }
-            }
-            _ => {}
-        }
-    }
-
-    ParsedModule {
-        functions,
-        enums,
-        structs,
-        consts,
-    }
-}
 
 /// Checks `## Behavior` signature parity and spec-driven public visibility (`export` stage).
 pub fn check_exports(
@@ -210,7 +99,28 @@ fn check_signature_parity(
         return;
     }
 
-    for (spec_p, (impl_name, impl_ty)) in spec_fn.parameters.iter().zip(impl_params.iter()) {
+    for (idx, (spec_p, (impl_name, impl_ty))) in spec_fn
+        .parameters
+        .iter()
+        .zip(impl_params.iter())
+        .enumerate()
+    {
+        if impl_name != "_" && impl_name != &spec_p.name {
+            diags.push(
+                Diagnostic::error(
+                    "export",
+                    format!(
+                        "parameter #{} of '{}' is named '{impl_name}' in Rust, expected '{}'",
+                        idx + 1,
+                        spec_fn.name,
+                        spec_p.name
+                    ),
+                )
+                .with_spec(spec_path)
+                .with_target(&spec_fn.name)
+                .with_line(spec_fn.line),
+            );
+        }
         if !types_compatible(&spec_p.ty, impl_ty) {
             diags.push(
                 Diagnostic::error(
@@ -261,57 +171,14 @@ fn extract_params(sig: &Signature) -> Vec<(String, String)> {
             }
             FnArg::Typed(pt) => {
                 let name = match &*pt.pat {
-                    syn::Pat::Ident(pi) => pi.ident.to_string(),
-                    _ => "_".to_string(),
+                    syn::Pat::Ident(pi) if pi.subpat.is_none() => pi.ident.to_string(),
+                    syn::Pat::Wild(_) => "_".to_string(),
+                    _ => "<pattern>".to_string(),
                 };
                 (name, type_to_compact_string(&pt.ty))
             }
         })
         .collect()
-}
-
-/// Normalizes a `syn::Type` to a compact deterministic string without extra spaces.
-pub fn type_to_compact_string(ty: &Type) -> String {
-    match ty {
-        Type::Path(tp) => {
-            let mut out = String::new();
-            for (idx, seg) in tp.path.segments.iter().enumerate() {
-                if idx > 0 {
-                    out.push_str("::");
-                }
-                out.push_str(&seg.ident.to_string());
-                if let syn::PathArguments::AngleBracketed(ab) = &seg.arguments {
-                    out.push('<');
-                    let args: Vec<String> = ab
-                        .args
-                        .iter()
-                        .filter_map(|a| match a {
-                            syn::GenericArgument::Type(t) => Some(type_to_compact_string(t)),
-                            _ => None,
-                        })
-                        .collect();
-                    out.push_str(&args.join(","));
-                    out.push('>');
-                }
-            }
-            out
-        }
-        Type::Reference(r) => {
-            if r.mutability.is_some() {
-                format!("&mut {}", type_to_compact_string(&r.elem))
-            } else {
-                format!("&{}", type_to_compact_string(&r.elem))
-            }
-        }
-        Type::Slice(s) => format!("[{}]", type_to_compact_string(&s.elem)),
-        Type::Tuple(t) => {
-            let elems: Vec<String> = t.elems.iter().map(type_to_compact_string).collect();
-            format!("({})", elems.join(","))
-        }
-        Type::Group(g) => type_to_compact_string(&g.elem),
-        Type::Paren(p) => type_to_compact_string(&p.elem),
-        _ => "unsupported".to_string(),
-    }
 }
 
 fn normalize_type(raw: &str) -> String {
@@ -321,21 +188,11 @@ fn normalize_type(raw: &str) -> String {
         "float" => "f64".to_string(),
         "unit" => "()".to_string(),
         "string" | "text" => "String".to_string(),
+        "bytes" => "&[u8]".to_string(),
         _ => compact,
     }
 }
 
 fn types_compatible(spec_ty: &str, impl_ty: &str) -> bool {
     normalize_type(spec_ty) == normalize_type(impl_ty)
-}
-
-fn is_cfg_test(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if let syn::Meta::List(ml) = &attr.meta
-            && ml.path.is_ident("cfg")
-        {
-            return ml.tokens.to_string().trim() == "test";
-        }
-        false
-    })
 }

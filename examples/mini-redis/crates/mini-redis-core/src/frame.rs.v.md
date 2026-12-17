@@ -43,3 +43,17 @@ Computes the total wire byte count (`payload_len + CRLF_LEN`) for a bulk payload
 | 0 | Some(2) |
 | 10 | Some(12) |
 | 536870913 | None |
+
+### `is_resp_simple_ok(buf: &[u8]) -> bool`
+
+Returns `true` if and only if `buf` is a well-formed RESP simple-string `+OK\r\n` reply frame (starts with `+OK`, ends with `\r\n`, and has at least 5 bytes).
+
+- When `starts_with(buf, b"+OK") and ends_with(buf, b"\r\n") and len(buf) >= 5`, returns `result == true`
+- When `not starts_with(buf, b"+OK") or not ends_with(buf, b"\r\n") or len(buf) < 5`, returns `result == false`
+
+| buf | returns |
+| --- | --- |
+| b"+OK\r\n" | true |
+| b"+OK\n" | false |
+| b"-ERR\r\n" | false |
+| b"" | false |
