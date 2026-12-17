@@ -227,9 +227,13 @@ pub fn smt_is_ascii_alphanumeric_expr(s_smt: &str) -> String {
 }
 
 /// Returns an SMT-LIB2 `Bool` expression asserting `s_smt` contains at least one ASCII control character (`0x00..=0x1F` or `0x7F`).
+///
+/// Expressed as the negation of a single `(re.* ...)` union over the SMT-LIB2 2.6 `String` alphabet
+/// (`0x00000..=0x2FFFF`) excluding `0x00..=0x1F` and `0x7F`, avoiding slow `re.++ re.all`
+/// intersection in older Z3 4.8.x releases.
 pub fn smt_has_control_chars_expr(s_smt: &str) -> String {
     format!(
-        "(str.in_re {s_smt} (re.++ re.all (re.union (re.range \"\\u{{0}}\" \"\\u{{1f}}\") (str.to_re \"\\u{{7f}}\")) re.all))"
+        "(not (str.in_re {s_smt} (re.* (re.union (re.range \"\\u{{20}}\" \"\\u{{7e}}\") (re.range \"\\u{{80}}\" \"\\u{{2ffff}}\")))))"
     )
 }
 
