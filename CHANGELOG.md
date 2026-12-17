@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-17
+
 ### Changed
 - **Strict VerifiedMark `v0.2` Conformance (`verifiedmark-core/0.2`, `verifiedmark-rust/0.2`, `verifiedmark-report/0.2`, `verifiedmark-ast/0.2`, `verifiedmark-oracle/0.2`):**
   - Bumped profile and schema identifiers to `0.2` across `plimsoll-core`, `cargo-plimsoll`, `plimsoll`, `plimsoll-macros`, docs, examples, and `site/index.html`.
