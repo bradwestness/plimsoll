@@ -112,3 +112,42 @@ Returns `true` if and only if `lo <= hi`.
 | -10 | 10 | true |
 | 5 | 5 | true |
 | 10 | -10 | false |
+
+### `can_tighten_pointer_width(parent_mode: u8, child_mode: u8) -> bool`
+
+Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=64`, `1=32`, `2=portable`) and the child does not weaken or conflict with the parent pointer-width policy.
+
+- When `parent_mode > 2 or child_mode > 2`, returns `result == false`
+- When `parent_mode <= 2 and child_mode <= 2 and (child_mode == parent_mode or child_mode == 2)`, returns `result == true`
+- When `parent_mode <= 2 and child_mode <= 2 and child_mode != parent_mode and child_mode != 2`, returns `result == false`
+
+| parent_mode | child_mode | returns |
+| --- | --- | --- |
+| 0 | 0 | true |
+| 0 | 2 | true |
+| 1 | 2 | true |
+| 2 | 2 | true |
+| 2 | 0 | false |
+| 2 | 1 | false |
+| 0 | 1 | false |
+| 3 | 0 | false |
+
+### `can_tighten_overflow_mode(parent_mode: u8, child_mode: u8) -> bool`
+
+Returns `true` if and only if `parent_mode` and `child_mode` are valid (`0=unbounded`, `1=checked`, `2=bv`, `3=bv32`, `4=bv64`) and the child does not weaken or silently alter the parent overflow policy.
+
+- When `parent_mode > 4 or child_mode > 4`, returns `result == false`
+- When `parent_mode <= 4 and child_mode <= 4 and (child_mode == parent_mode or parent_mode == 0)`, returns `result == true`
+- When `parent_mode <= 4 and child_mode <= 4 and child_mode != parent_mode and parent_mode != 0`, returns `result == false`
+
+| parent_mode | child_mode | returns |
+| --- | --- | --- |
+| 0 | 0 | true |
+| 0 | 1 | true |
+| 0 | 2 | true |
+| 1 | 1 | true |
+| 1 | 0 | false |
+| 1 | 2 | false |
+| 2 | 2 | true |
+| 2 | 0 | false |
+| 5 | 1 | false |

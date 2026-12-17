@@ -51,3 +51,11 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 - **`#### Scenario: <label>`:** Executes multi-step `- Given` / `- When` / `- Then` scenarios against an isolated deterministic `plimsoll::sim::SimHost` (`db`, `fs`, `http` stubs & timeouts, `clock = "<rfc3339-utc>"`, `seed`, `advance_clock(<duration>)`, and per-`When` `returns`/`stdout` assertions). Functions may either accept `&mut SimHost` directly or inject a zero-dependency local host `pub trait` whose required methods match `SimHost`.
 - **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
 - **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage = "simulate"`.
+
+## Monotonic Manifests (`_crate.rs.v.md` / `_mod.rs.v.md`) & `## Dependencies`
+
+Place `_crate.rs.v.md` at a crate root (beside `Cargo.toml`) or `_mod.rs.v.md` inside any module directory to enforce monotonic ceilings across all descendant `*.rs.v.md` specs:
+
+- **Monotonic inheritance:** Ancestor manifests compose outermost-first. Descendants inherit omitted `## Permissions` / `## Limits` and may narrow them, but may never widen capabilities or weaken `Overflow`, `Panic: forbid`, or `Pointer width: portable`.
+- **Crate-level hardening:** Pure/alloc `_crate.rs.v.md` manifests enforce `#![no_std]` and `#![forbid(unsafe_code)]` (or `[lints.rust] unsafe_code = "forbid"` / workspace lint inheritance) on the crate root.
+- **Dependency audit (`## Dependencies`):** Audits `Cargo.toml` runtime dependencies (`[dependencies]`, `[target.*.dependencies]`, `[build-dependencies]`, excluding `[dev-dependencies]`) and `Cargo.lock` transitive runtime closures against `- Only: none | <crates>`, `- Allow:`, `- Deny:`, `- Transitive: forbid`, and per-crate capability ceilings (``- `crate_name`: `pure` ``).

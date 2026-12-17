@@ -232,12 +232,26 @@ pub enum PointerWidth {
 pub struct SpecLimits {
     /// Overflow checking mode (default: `checked` in Rust profile).
     pub overflow: OverflowMode,
+    /// Whether `- Overflow:` was explicitly declared in this document.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub overflow_explicit: bool,
     /// Panic-freedom mode (default: `forbid` in Rust profile).
     pub panic: PanicMode,
+    /// Whether `- Panic:` was explicitly declared in this document.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub panic_explicit: bool,
     /// Pointer width for `usize`/`isize` (default: `64`).
     pub pointer_width: PointerWidth,
+    /// Whether `- Pointer width:` was explicitly declared in this document.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub pointer_width_explicit: bool,
     /// Extra profile directives preserved verbatim.
     pub directives: BTreeMap<String, String>,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// Named constant under `## Constants`.

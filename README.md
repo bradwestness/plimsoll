@@ -63,7 +63,7 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 | :--- | :--- |
 | **`plimsoll`** | Zero-bloat `#![no_std]` `[dev-dependencies]` crate exposing `spec_tests!` (compiling Markdown tables into `#[test]` functions) and optional deterministic `sim::SimHost`. |
 | **`plimsoll-macros`** | Proc-macro crate backing `plimsoll::spec_tests!`. |
-| **`plimsoll-core`** | Full `*.rs.v.md` parser, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8 `#### Scenario:` (`SimHost`) & `#### Fuzz` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
+| **`plimsoll-core`** | Full `*.rs.v.md` parser, monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest & `Cargo.toml`/`Cargo.lock` dependency auditor, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8/9 `#### Scenario:` / `#### Fuzz` / `#### Simulate` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
 | **`cargo-plimsoll`** | Cargo subcommand (`cargo plimsoll init \| setup \| guide \| check \| parse \| verify \| mcp`). |
 | **`examples/mini-redis`** | Canonical Rust example: zero-dependency `#![no_std]` `mini-redis-core` (`frame`, `connection` FSM, `store` quota & TTL) + thin `mini-redis-server` TCP shell. |
 

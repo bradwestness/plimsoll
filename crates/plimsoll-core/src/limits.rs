@@ -32,3 +32,15 @@ pub fn is_valid_fuzz_len_range(lo: u64, hi: u64) -> bool {
 pub fn is_valid_fuzz_int_range(lo: i64, hi: i64) -> bool {
     lo <= hi
 }
+
+/// Returns `true` iff `child_mode` monotonically preserves or tightens `parent_mode`
+/// (`0 = 64`, `1 = 32`, `2 = portable`).
+pub fn can_tighten_pointer_width(parent_mode: u8, child_mode: u8) -> bool {
+    parent_mode <= 2 && child_mode <= 2 && (child_mode == parent_mode || child_mode == 2)
+}
+
+/// Returns `true` iff `child_mode` monotonically preserves or tightens `parent_mode`
+/// (`0 = unbounded`, `1 = checked`, `2 = bv`, `3 = bv32`, `4 = bv64`).
+pub fn can_tighten_overflow_mode(parent_mode: u8, child_mode: u8) -> bool {
+    parent_mode <= 4 && child_mode <= 4 && (child_mode == parent_mode || parent_mode == 0)
+}
