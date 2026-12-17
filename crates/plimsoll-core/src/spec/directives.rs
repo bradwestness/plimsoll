@@ -126,8 +126,11 @@ impl LimitsState {
     pub fn to_spec(&self) -> SpecLimits {
         SpecLimits {
             overflow: self.overflow,
+            overflow_explicit: self.has_overflow,
             panic: self.panic,
+            panic_explicit: self.has_panic,
             pointer_width: self.pointer_width,
+            pointer_width_explicit: self.has_pointer_width,
             directives: self.directives.clone(),
         }
     }

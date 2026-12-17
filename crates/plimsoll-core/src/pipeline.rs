@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::analyzer::{check_capabilities, check_exports, collect_module};
+use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
 use crate::smt::{Z3Config, verify_function, verify_state_machine};
 use crate::spec::{Diagnostic, DocumentKind, VerifyReport, VerifySummary, parse_document};
 use crate::{PROFILE_ID, PlimsollError, REPORT_SCHEMA_VERSION};
@@ -99,12 +100,17 @@ fn verify_single_spec(
     let display = spec_path.display().to_string();
     let text = std::fs::read_to_string(spec_path)?;
 
-    // Stage 1: parse
+    // Stage 1: parse + ancestor manifest monotonic composition
     let parsed = parse_document(&text, Some(&display));
-    let Some(spec) = parsed.spec else {
+    let Some(raw_spec) = parsed.spec else {
         out_diags.extend(parsed.diagnostics);
         return Ok(());
     };
+    let (spec, mut spec_diags) = compose_with_ancestors(spec_path, &raw_spec, &display)?;
+    if !spec_diags.is_empty() {
+        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+        return Ok(());
+    }
 
     for func in &spec.functions {
         if let Some(tbl) = &func.examples {
@@ -112,8 +118,15 @@ fn verify_single_spec(
         }
     }
 
-    let mut spec_diags = Vec::new();
     let impl_path = companion_impl_path(spec_path);
+
+    if spec.document_kind == DocumentKind::Manifest {
+        if is_crate_manifest(spec_path) {
+            spec_diags.extend(audit_crate_manifest(spec_path, &spec, &display)?);
+        }
+        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+        return Ok(());
+    }
 
     if spec.document_kind == DocumentKind::Interface {
         if let Some(p) = &impl_path
@@ -148,20 +161,32 @@ fn verify_single_spec(
         return Ok(());
     };
 
+    verify_behavior_impl(&impl_path, &spec, &display, opts, &mut spec_diags, summary)?;
+    finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+    Ok(())
+}
+
+fn verify_behavior_impl(
+    impl_path: &Path,
+    spec: &crate::spec::SpecDocument,
+    display: &str,
+    opts: &VerifyOptions,
+    spec_diags: &mut Vec<Diagnostic>,
+    summary: &mut VerifySummary,
+) -> Result<(), PlimsollError> {
     if !impl_path.is_file() {
         spec_diags.push(
             Diagnostic::error(
                 "export",
                 format!("missing implementation artifact '{}'", impl_path.display()),
             )
-            .with_spec(&display),
+            .with_spec(display),
         );
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
         return Ok(());
     }
 
     // Stage 3: check (Rust syntax parse via syn)
-    let rs_src = std::fs::read_to_string(&impl_path)?;
+    let rs_src = std::fs::read_to_string(impl_path)?;
     let syn_file = match syn::parse_file(&rs_src) {
         Ok(f) => f,
         Err(err) => {
@@ -170,44 +195,32 @@ fn verify_single_spec(
                     "check",
                     format!("Rust syntax error in '{}': {err}", impl_path.display()),
                 )
-                .with_spec(&display),
+                .with_spec(display),
             );
-            finalize_expect_failure(&spec, &display, spec_diags, out_diags);
             return Ok(());
         }
     };
 
     // Stage 4: capabilities
-    spec_diags.extend(check_capabilities(&syn_file, &spec, &display));
+    spec_diags.extend(check_capabilities(&syn_file, spec, display));
     if !spec_diags.is_empty() {
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
         return Ok(());
     }
 
     // Stage 5: export
     let module = collect_module(&syn_file);
-    spec_diags.extend(check_exports(&module, &spec, &display));
+    spec_diags.extend(check_exports(&module, spec, display));
     if !spec_diags.is_empty() || opts.check_only {
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
         return Ok(());
     }
 
     // Stage 6: proof (Z3 contracts + invariants + overflow + panic-freedom + Mermaid FSMs)
-    run_proof_stage(&spec, &module, &display, opts, &mut spec_diags, summary)?;
+    run_proof_stage(spec, &module, display, opts, spec_diags, summary)?;
     if spec_diags.is_empty() {
         run_exec_stages(
-            &spec,
-            &module,
-            &syn_file,
-            &rs_src,
-            &display,
-            opts,
-            &mut spec_diags,
-            summary,
+            spec, &module, &syn_file, &rs_src, display, opts, spec_diags, summary,
         );
     }
-
-    finalize_expect_failure(&spec, &display, spec_diags, out_diags);
     Ok(())
 }
 

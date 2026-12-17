@@ -13,6 +13,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed associated host-API capability attribution (`Instant::now()`, `SystemTime::now()`, `Command::new()`) to match the ambient type segment (`clock` / `process`) rather than the trailing method segment (which previously misreported `'net'`).
 
 ### Added
+- **Monotonic `_crate.rs.v.md` / `_mod.rs.v.md` Manifests, Crate Hardening & `## Dependencies` Audit (`manifest/`):**
+  - Added outermost-first ancestor manifest discovery and monotonic `## Permissions` / `## Limits` inheritance across `_crate.rs.v.md` → `_mod.rs.v.md` → leaf `*.rs.v.md`, rejecting capability widening (including Core aliases and `unsafe` escalation) and limit weakening (`Panic`, `Overflow`, `Pointer width`) using Z3-proved monotonicity predicates (`can_tighten_pointer_width`, `can_tighten_overflow_mode`, `can_tighten_panic_mode` in `limits.rs.v.md`).
+  - Enforced crate-level `#![no_std]` (for `pure`/`alloc` crates) and `#![forbid(unsafe_code)]` (or `[lints.rust] unsafe_code = "forbid"` / `[lints] workspace = true`) on `_crate.rs.v.md` crate roots.
+  - Added zero-dependency `Cargo.toml` and `Cargo.lock` dependency auditing for `## Dependencies` (`- Only: none | <crates>`, `- Allow:`, `- Deny:`/`- Forbid:`, `- Transitive: forbid|allow`, per-crate capability ceilings, `[target.*.dependencies]` subtables, dotted/inline `package =` renames, and hyphen/underscore crate-name normalization, excluding `[dev-dependencies]`).
+  - Dogfooded `examples/mini-redis/crates/mini-redis-core/_crate.rs.v.md` verifying `mini-redis-core` as a zero-dependency `#![no_std]` pure crate.
 - **Stage 9 `#### Simulate` Multi-Seed Execution & Replay-Determinism Driver (`runner/simulate_*`):**
   - Automatically executes `#### Simulate (N seeds [, seed_start: M])` sweeps with `- Given` pre-state (`clock`, `db`, `fs`, `http`) against isolated deterministic `SimHost` instances (including zero-dependency local host trait auto-bridging) inside `cargo plimsoll verify`.
   - Enforces the VerifiedMark Core §8.5 **Replay Determinism Gate** by executing `seed_start` twice and asserting identical return-value traces and full `SimHost` post-state (`PartialEq` on `SimHost`), failing at `stage = "simulate"` with exact `witness["seed"]` on divergence or property failure.
