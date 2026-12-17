@@ -1,5 +1,7 @@
 //! Pure HTTP route classifier paired with `router.rs.v.md`.
 
+use harbor_core::wire::{is_safe_order_id, is_supported_currency};
+
 /// Closed set of HTTP endpoints exposed by `harbor-server`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Route {
@@ -32,4 +34,9 @@ pub fn classify_route(method: &str, path: &str) -> Route {
     } else {
         Route::NotFound
     }
+}
+
+/// Validates a checkout target `(order_id, currency)` via cross-crate verified pure validators.
+pub fn is_valid_checkout_target(order_id: &str, currency: &str) -> bool {
+    is_safe_order_id(order_id) && is_supported_currency(currency)
 }

@@ -2,6 +2,7 @@
 
 pub mod codegen;
 pub mod compile;
+pub mod deps;
 pub mod fuzz_ast;
 pub mod literals;
 pub mod prelude;
@@ -54,11 +55,13 @@ struct HarnessResultLine {
 }
 
 /// Executes every `#### Scenario:` and `#### Fuzz` block declared in `spec` against `rs_src`.
+#[allow(clippy::too_many_arguments)]
 pub fn run_scenarios_and_fuzz(
     spec: &SpecDocument,
     module: &ParsedModule,
     syn_file: &syn::File,
     rs_src: &str,
+    impl_path: Option<&Path>,
     spec_display: &str,
     cache_dir: Option<&Path>,
     timeout_secs: u32,
@@ -113,16 +116,22 @@ pub fn run_scenarios_and_fuzz(
     let harness_src = generate_harness(&parsed_scenarios, &parsed_fuzz, &host_traits);
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run =
-        match compile_and_run_harness(rs_src, has_no_std, &harness_src, cache_dir, timeout_secs) {
-            Ok(r) => r,
-            Err(msg) => {
-                outcome
-                    .diagnostics
-                    .push(Diagnostic::error("scenario", msg).with_spec(spec_display));
-                return outcome;
-            }
-        };
+    let run = match compile_and_run_harness(
+        rs_src,
+        impl_path,
+        has_no_std,
+        &harness_src,
+        cache_dir,
+        timeout_secs,
+    ) {
+        Ok(r) => r,
+        Err(msg) => {
+            outcome
+                .diagnostics
+                .push(Diagnostic::error("scenario", msg).with_spec(spec_display));
+            return outcome;
+        }
+    };
 
     collect_harness_results(&run, &expected, spec_display, "scenario", &mut outcome);
     outcome
@@ -213,11 +222,13 @@ pub struct SimulateOutcome {
 }
 
 /// Executes every `#### Simulate` block declared in `spec` against `rs_src` (Stage 9).
+#[allow(clippy::too_many_arguments)]
 pub fn run_simulate(
     spec: &SpecDocument,
     module: &ParsedModule,
     syn_file: &syn::File,
     rs_src: &str,
+    impl_path: Option<&Path>,
     spec_display: &str,
     cache_dir: Option<&Path>,
     timeout_secs: u32,
@@ -258,16 +269,22 @@ pub fn run_simulate(
     let harness_src = generate_simulate_harness(&parsed_sims, &host_traits);
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run =
-        match compile_and_run_harness(rs_src, has_no_std, &harness_src, cache_dir, timeout_secs) {
-            Ok(r) => r,
-            Err(msg) => {
-                outcome
-                    .diagnostics
-                    .push(Diagnostic::error("simulate", msg).with_spec(spec_display));
-                return outcome;
-            }
-        };
+    let run = match compile_and_run_harness(
+        rs_src,
+        impl_path,
+        has_no_std,
+        &harness_src,
+        cache_dir,
+        timeout_secs,
+    ) {
+        Ok(r) => r,
+        Err(msg) => {
+            outcome
+                .diagnostics
+                .push(Diagnostic::error("simulate", msg).with_spec(spec_display));
+            return outcome;
+        }
+    };
 
     let mut stage8_proxy = ScenarioOutcome::default();
     collect_harness_results(&run, &expected, spec_display, "simulate", &mut stage8_proxy);

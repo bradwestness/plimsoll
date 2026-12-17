@@ -6,7 +6,10 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-# Zero runtime dependencies! Local capability traits bridge automatically onto SimHost during verification.
+# Depends only on our verified `#![no_std]` pure core; local capability traits bridge onto SimHost during verification.
+[dependencies]
+harbor-core = { path = "../harbor-core" }
+
 [dev-dependencies]
 plimsoll = { workspace = true, features = ["sim"] }
 

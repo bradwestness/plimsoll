@@ -4,14 +4,15 @@ use std::collections::BTreeMap;
 
 use syn::{Expr, ExprCall, ExprLit, ExprMethodCall, Lit};
 
+use crate::smt::from_conv::lower_from_conversion;
 use crate::smt::int_methods::{is_int_method, lower_int_method_dispatch, lower_range_contains};
 use crate::smt::lower::LowerCtx;
+use crate::smt::modular::lower_verified_fn_call;
 use crate::smt::ops::push_obligation;
 use crate::smt::payload::{VariantPayloadType, construct_payload_variant, resolve_payload_variant};
 use crate::smt::slices::{
     U8_KIND, lower_bytes_method_call, lower_str_method_call, smt_bytes_literal,
 };
-use crate::smt::structs::lower_from_conversion;
 use crate::smt::types::{RustType, infer_int_kind, is_bv_mode, smt_string_literal};
 use crate::smt::value::{SmtVal, same_rust_type, validate_int_literal};
 use crate::spec::PanicMode;
@@ -262,6 +263,10 @@ fn lower_custom_call(
             name,
             fields: fvals,
         });
+    }
+
+    if let Some(val) = lower_verified_fn_call(ctx, resolved_path, last_name, args)? {
+        return Ok(val);
     }
 
     Err(format!(

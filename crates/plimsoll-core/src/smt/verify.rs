@@ -6,9 +6,11 @@ use crate::PlimsollError;
 use crate::analyzer::ParsedModule;
 use crate::analyzer::exports::CollectedFn;
 use crate::smt::expr::parse_contract_expr;
+use crate::smt::from_conv::{make_entry_contract_ctx, push_return_invariant_with_ctx};
 use crate::smt::lower::LowerCtx;
+use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal};
-use crate::smt::z3::{Z3Config, Z3Verdict, run_smt};
+use crate::smt::z3::{Z3Config, discharge_obligations, discharge_watermarked_obligations};
 use crate::spec::{Diagnostic, SpecContractKind, SpecDocument, SpecFunction};
 
 /// Outcome of verifying a single function in Z3.
@@ -24,12 +26,35 @@ pub struct ProofOutcome {
 
 /// Verifies a single `## Behavior` function against its spec contracts, `## Invariants`,
 /// checked overflow rules, and panic-freedom obligations in Z3.
-#[allow(clippy::too_many_lines)]
 pub fn verify_function(
     spec_fn: &SpecFunction,
     impl_fn: &CollectedFn,
     spec: &SpecDocument,
     module: &ParsedModule,
+    spec_path: &str,
+    z3_cfg: &Z3Config,
+) -> Result<ProofOutcome, PlimsollError> {
+    let empty_imported = ImportedScope::default();
+    verify_function_with_scope(
+        spec_fn,
+        impl_fn,
+        spec,
+        module,
+        &empty_imported,
+        spec_path,
+        z3_cfg,
+    )
+}
+
+/// Verifies a single `## Behavior` function with imported verified-core scope for modular calls
+/// and cross-module `impl From` resolution.
+#[allow(clippy::too_many_lines)]
+pub fn verify_function_with_scope(
+    spec_fn: &SpecFunction,
+    impl_fn: &CollectedFn,
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    imported: &ImportedScope,
     spec_path: &str,
     z3_cfg: &Z3Config,
 ) -> Result<ProofOutcome, PlimsollError> {
@@ -100,6 +125,9 @@ pub fn verify_function(
         panic_mode: spec.limits.panic,
         ptr_bits,
         module,
+        spec,
+        imported,
+        current_fn: spec_fn.name.clone(),
         constants,
         old_env: env.clone(),
         env,
@@ -107,6 +135,11 @@ pub fn verify_function(
         self_type: impl_fn.self_type.clone(),
         path_cond: "true".to_string(),
         obligations: Vec::new(),
+        call_assumption_starts: Vec::new(),
+        extra_decls: Vec::new(),
+        extra_assumptions: Vec::new(),
+        call_counter: 0,
+        prior_calls: Vec::new(),
         early_returns: Vec::new(),
         shadow_stack: Vec::new(),
         terminated: false,
@@ -158,6 +191,36 @@ pub fn verify_function(
                             ));
                         }
                     };
+                if pre_obls.is_empty() {
+                    assumptions.push(smt);
+                } else {
+                    deferred_assumptions.push((smt, pre_obls));
+                }
+            }
+        }
+    }
+
+    for (mod_key, type_name, expr) in &imported.imported_invariants {
+        let Some(entry) = imported.modules.get(mod_key) else {
+            continue;
+        };
+        let entry_ctx = make_entry_contract_ctx(&ctx, entry);
+        for (pname, pval) in &ctx.old_env {
+            if let SmtVal::Struct { name, fields } = pval
+                && name.rsplit("::").next().unwrap_or(name) == type_name
+            {
+                let mut pre_obls = Vec::new();
+                let smt = match lower_bool_contract(&entry_ctx, expr, fields, "true", &mut pre_obls)
+                {
+                    Ok(s) => s,
+                    Err(msg) => {
+                        return Ok(fail(
+                            format!("imported invariant on '{pname}': {msg}"),
+                            type_name,
+                            spec_fn.line,
+                        ));
+                    }
+                };
                 if pre_obls.is_empty() {
                     assumptions.push(smt);
                 } else {
@@ -220,7 +283,8 @@ pub fn verify_function(
     };
     post_env.insert("result".to_string(), result_val.clone());
 
-    // Prove struct invariants on exit for `&mut` parameters and returned structs.
+    // Prove struct invariants on exit for `&mut` parameters and returned structs
+    // (direct `Struct`, `Option::Some(Struct)`, and `Result::Ok(Struct)`).
     for inv in &spec.invariants {
         for pname in &mut_params {
             if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname)
@@ -240,20 +304,47 @@ pub fn verify_function(
                 ));
             }
         }
-        if let SmtVal::Struct { name, fields } = &result_val
-            && name == &inv.type_name
-        {
-            let mut inv_obls = Vec::new();
-            let smt =
-                match lower_bool_contract(&ctx, &inv.expression, fields, "true", &mut inv_obls) {
+        if let Err(msg) = push_return_invariant(
+            &mut ctx,
+            &result_val,
+            &inv.type_name,
+            &inv.expression,
+            "true",
+        ) {
+            return Ok(fail(msg, &inv.type_name, inv.line));
+        }
+    }
+    for (mod_key, type_name, expr) in &imported.imported_invariants {
+        let Some(entry) = imported.modules.get(mod_key) else {
+            continue;
+        };
+        let entry_ctx = make_entry_contract_ctx(&ctx, entry);
+        for pname in &mut_params {
+            if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname)
+                && name.rsplit("::").next().unwrap_or(name) == type_name
+            {
+                let mut inv_obls = Vec::new();
+                let smt = match lower_bool_contract(&entry_ctx, expr, fields, "true", &mut inv_obls)
+                {
                     Ok(s) => s,
-                    Err(msg) => return Ok(fail(msg, &inv.type_name, inv.line)),
+                    Err(msg) => return Ok(fail(msg, type_name, spec_fn.line)),
                 };
-            ctx.obligations.extend(inv_obls);
-            ctx.obligations.push((
-                format!("exit invariant '{}' on return value", inv.type_name),
-                smt,
-            ));
+                ctx.obligations.extend(inv_obls);
+                ctx.obligations.push((
+                    format!("exit imported invariant '{type_name}' on &mut {pname}"),
+                    smt,
+                ));
+            }
+        }
+        if let Err(msg) = push_return_invariant_with_ctx(
+            &entry_ctx,
+            &mut ctx.obligations,
+            &result_val,
+            type_name,
+            expr,
+            "true",
+        ) {
+            return Ok(fail(msg, type_name, spec_fn.line));
         }
     }
 
@@ -307,8 +398,9 @@ pub fn verify_function(
         }
     }
 
-    let mut outcome = discharge_obligations(
-        &ctx.obligations,
+    decls.extend(ctx.extra_decls.iter().cloned());
+    let mut outcome = discharge_watermarked_obligations(
+        &ctx,
         &decls,
         &assumptions,
         &enum_var_types,
@@ -320,7 +412,20 @@ pub fn verify_function(
     Ok(outcome)
 }
 
-fn lower_bool_contract(
+fn push_return_invariant(
+    ctx: &mut LowerCtx<'_>,
+    val: &SmtVal,
+    type_name: &str,
+    expr: &str,
+    guard: &str,
+) -> Result<(), String> {
+    let mut extra = Vec::new();
+    push_return_invariant_with_ctx(ctx, &mut extra, val, type_name, expr, guard)?;
+    ctx.obligations.extend(extra);
+    Ok(())
+}
+
+pub(crate) fn lower_bool_contract(
     ctx: &LowerCtx<'_>,
     raw: &str,
     env: &BTreeMap<String, SmtVal>,
@@ -333,80 +438,7 @@ fn lower_bool_contract(
     Ok(smt.to_string())
 }
 
-fn discharge_obligations(
-    obligations: &[(String, String)],
-    decls: &[String],
-    assumptions: &[String],
-    enum_var_types: &BTreeMap<String, Vec<String>>,
-    spec_fn: &SpecFunction,
-    spec_path: &str,
-    z3_cfg: &Z3Config,
-) -> Result<ProofOutcome, PlimsollError> {
-    let mut cache_hits = 0usize;
-    let mut diagnostics = Vec::new();
-    for (label, goal) in obligations {
-        let mut script = String::from("(set-logic ALL)\n");
-        for d in decls {
-            script.push_str(d);
-            script.push('\n');
-        }
-        for a in assumptions {
-            script.push_str("(assert ");
-            script.push_str(a);
-            script.push_str(")\n");
-        }
-        script.push_str("(assert (not ");
-        script.push_str(goal);
-        script.push_str("))\n(check-sat)\n(get-model)\n");
-
-        match run_smt(&script, z3_cfg)? {
-            Z3Verdict::Proved { cached } => {
-                if cached {
-                    cache_hits += 1;
-                }
-            }
-            Z3Verdict::Refuted { mut witness } => {
-                for (var, variants) in enum_var_types {
-                    if let Some(raw_val) = witness.get(var)
-                        && let Ok(idx) = raw_val.parse::<usize>()
-                        && let Some(vname) = variants.get(idx)
-                    {
-                        witness.insert(var.clone(), vname.clone());
-                    }
-                }
-                diagnostics.push(
-                    Diagnostic::error(
-                        "proof",
-                        format!("proof obligation failed for '{}': {label}", spec_fn.name),
-                    )
-                    .with_spec(spec_path)
-                    .with_target(&spec_fn.name)
-                    .with_line(spec_fn.line)
-                    .with_witness(witness),
-                );
-            }
-            Z3Verdict::Unknown(reason) => {
-                diagnostics.push(
-                    Diagnostic::error(
-                        "proof",
-                        format!("Z3 inconclusive for '{}' ({label}): {reason}", spec_fn.name),
-                    )
-                    .with_spec(spec_path)
-                    .with_target(&spec_fn.name)
-                    .with_line(spec_fn.line),
-                );
-            }
-        }
-    }
-
-    Ok(ProofOutcome {
-        proved: diagnostics.is_empty(),
-        cache_hits,
-        diagnostics,
-    })
-}
-
-fn parse_int_constant(raw: &str) -> Result<i128, String> {
+pub(crate) fn parse_int_constant(raw: &str) -> Result<i128, String> {
     let s = raw.trim().replace('_', "");
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
         i128::from_str_radix(hex, 16).map_err(|_| format!("invalid hex constant '{raw}'"))

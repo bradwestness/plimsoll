@@ -8,6 +8,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use crate::PlimsollError;
 use crate::analyzer::ParsedModule;
 use crate::smt::lower::LowerCtx;
+use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal};
 use crate::smt::z3::{Z3Config, Z3Verdict, run_smt};
 use crate::spec::{Diagnostic, SpecDocument, SpecStateMachine};
@@ -284,11 +285,15 @@ pub fn verify_state_machine(
     env.insert(s_name.clone(), s_val);
     env.insert(e_name.clone(), e_val);
 
+    let empty_imported = ImportedScope::default();
     let mut ctx = LowerCtx {
         overflow: spec.limits.overflow,
         panic_mode: spec.limits.panic,
         ptr_bits: 64,
         module,
+        spec,
+        imported: &empty_imported,
+        current_fn: target_name.clone(),
         constants: BTreeMap::new(),
         old_env: env.clone(),
         env,
@@ -296,6 +301,11 @@ pub fn verify_state_machine(
         self_type: impl_fn.self_type.clone(),
         path_cond: "true".to_string(),
         obligations: Vec::new(),
+        call_assumption_starts: Vec::new(),
+        extra_decls: Vec::new(),
+        extra_assumptions: Vec::new(),
+        call_counter: 0,
+        prior_calls: Vec::new(),
         early_returns: Vec::new(),
         shadow_stack: Vec::new(),
         terminated: false,

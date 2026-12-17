@@ -347,7 +347,7 @@ pub(crate) fn resolve_payload_variant(
     ptr_width: PointerWidth,
     name: &str,
 ) -> Result<Option<(String, Vec<PayloadVariant>, usize)>, String> {
-    if let Some((enum_name, var_name)) = name.split_once("::") {
+    if let Some((enum_name, var_name)) = name.rsplit_once("::") {
         let Some(infos) = module.enum_defs.get(enum_name) else {
             return Ok(None);
         };
@@ -382,4 +382,62 @@ pub(crate) fn resolve_payload_variant(
         return Ok(None);
     };
     Ok(Some((en, variants, idx)))
+}
+
+/// Resolves a unit enum variant or a unit variant of a payload enum (`Enum::Variant`,
+/// `mod::Enum::Variant`, `Self::Variant`, or unique bare `Variant`).
+pub(crate) fn resolve_enum_variant_in_module(
+    module: &ParsedModule,
+    self_type: Option<&str>,
+    ptr_width: PointerWidth,
+    overflow: OverflowMode,
+    name: &str,
+) -> Option<SmtVal> {
+    let resolved = if let Some(rest) = name.strip_prefix("Self::") {
+        let st = self_type?;
+        format!("{st}::{rest}")
+    } else {
+        name.to_string()
+    };
+    if let Ok(Some((enum_name, variants, idx))) =
+        resolve_payload_variant(module, ptr_width, &resolved)
+    {
+        if matches!(variants[idx].payload, VariantPayloadType::Unit) {
+            return Some(construct_payload_variant(
+                &enum_name,
+                &variants,
+                idx,
+                BTreeMap::new(),
+                overflow,
+            ));
+        }
+        return None;
+    }
+    if let Some((enum_name, var_name)) = resolved.rsplit_once("::") {
+        let variants = module.enums.get(enum_name)?;
+        let idx = variants.iter().position(|v| v == var_name)?;
+        return Some(SmtVal::Scalar {
+            ty: RustType::Enum {
+                name: enum_name.to_string(),
+                variants: variants.clone(),
+            },
+            expr: idx.to_string(),
+        });
+    }
+    let mut found = None;
+    for (enum_name, variants) in &module.enums {
+        if let Some(idx) = variants.iter().position(|v| v == &resolved) {
+            if found.is_some() {
+                return None;
+            }
+            found = Some(SmtVal::Scalar {
+                ty: RustType::Enum {
+                    name: enum_name.clone(),
+                    variants: variants.clone(),
+                },
+                expr: idx.to_string(),
+            });
+        }
+    }
+    found
 }

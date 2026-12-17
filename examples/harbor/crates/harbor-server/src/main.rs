@@ -9,12 +9,12 @@ use std::net::{TcpListener, TcpStream};
 
 use harbor_core::lifecycle::{OrderEvent, OrderState, is_terminal, transition};
 use harbor_core::money::{Discount, build_invoice};
-use harbor_core::wire::{is_safe_order_id, is_supported_currency, is_valid_webhook_frame};
+use harbor_core::wire::{is_safe_order_id, is_valid_webhook_frame};
 use harbor_shell::checkout::{checkout_order, refund_order};
 use harbor_shell::retry::schedule_retry;
 
 use crate::host::InMemoryHarborHost;
-use crate::router::{Route, classify_route};
+use crate::router::{Route, classify_route, is_valid_checkout_target};
 
 #[cfg(test)]
 plimsoll::spec_tests!("src/router.rs.v.md", crate::router);
@@ -81,7 +81,7 @@ fn handle_quote(host: &mut InMemoryHarborHost, body: &[u8]) -> (u16, String) {
     }
     let (order_id, sub_s, pct_s, tax_s, currency) =
         (parts[0], parts[1], parts[2], parts[3], parts[4]);
-    if !is_safe_order_id(order_id) || !is_supported_currency(currency) {
+    if !is_valid_checkout_target(order_id, currency) {
         return (400, "invalid order_id or unsupported currency".to_string());
     }
     let (Ok(sub), Ok(pct), Ok(tax)) = (

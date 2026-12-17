@@ -335,3 +335,64 @@ pub fn emit_int_method(
         )),
     }
 }
+
+/// Guards `prop` by `guard` unless `guard == "true"`.
+pub(crate) fn guard_assumption(guard: &str, prop: &str) -> String {
+    if guard == "true" {
+        prop.to_string()
+    } else {
+        format!("(=> {guard} {prop})")
+    }
+}
+
+/// Conjoins two SMT-LIB2 boolean guards, simplifying `"true"`.
+pub(crate) fn conjoin_guard(a: &str, b: &str) -> String {
+    if a == "true" {
+        b.to_string()
+    } else if b == "true" {
+        a.to_string()
+    } else {
+        format!("(and {a} {b})")
+    }
+}
+
+/// Emits pure-function congruence axioms between the current call and any earlier calls
+/// to the same `canonical_id`.
+pub(crate) fn emit_congruence_axioms(
+    prior_calls: &[(String, Vec<SmtVal>, SmtVal)],
+    canonical_id: &str,
+    args: &[SmtVal],
+    ret_val: &SmtVal,
+    overflow: OverflowMode,
+    extra_assumptions: &mut Vec<String>,
+) {
+    for (prev_id, prev_args, prev_ret) in prior_calls {
+        if prev_id != canonical_id || prev_args.len() != args.len() {
+            continue;
+        }
+        let Ok(ret_eq) = SmtVal::eq_smt(ret_val, prev_ret, overflow) else {
+            continue;
+        };
+        let mut arg_eqs = Vec::with_capacity(args.len());
+        let mut ok = true;
+        for (a, b) in args.iter().zip(prev_args.iter()) {
+            if let Ok(eq) = SmtVal::eq_smt(a, b, overflow) {
+                arg_eqs.push(eq);
+            } else {
+                ok = false;
+                break;
+            }
+        }
+        if !ok {
+            continue;
+        }
+        let axiom = if arg_eqs.is_empty() {
+            ret_eq
+        } else if arg_eqs.len() == 1 {
+            format!("(=> {} {ret_eq})", arg_eqs[0])
+        } else {
+            format!("(=> (and {}) {ret_eq})", arg_eqs.join(" "))
+        };
+        extra_assumptions.push(axiom);
+    }
+}

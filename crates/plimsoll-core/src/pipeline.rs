@@ -6,7 +6,9 @@ use walkdir::WalkDir;
 
 use crate::analyzer::{check_capabilities, check_exports, collect_module};
 use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
-use crate::smt::{Z3Config, verify_function, verify_state_machine};
+use crate::smt::registry::{ImportedScope, VerifiedModuleEntry, VerifiedRegistry};
+use crate::smt::verify::{parse_int_constant, verify_function_with_scope};
+use crate::smt::{Z3Config, verify_state_machine};
 use crate::spec::{Diagnostic, DocumentKind, VerifyReport, VerifySummary, parse_document};
 use crate::{PROFILE_ID, PlimsollError, REPORT_SCHEMA_VERSION};
 
@@ -69,9 +71,16 @@ pub fn verify_paths(
     let specs = discover_specs(paths);
     let mut diagnostics = Vec::new();
     let mut summary = VerifySummary::default();
+    let mut registry = VerifiedRegistry::default();
 
     for spec_path in specs {
-        verify_single_spec(&spec_path, opts, &mut diagnostics, &mut summary)?;
+        verify_single_spec(
+            &spec_path,
+            opts,
+            &mut registry,
+            &mut diagnostics,
+            &mut summary,
+        )?;
     }
 
     let first_fail_stage = diagnostics
@@ -93,6 +102,7 @@ pub fn verify_paths(
 fn verify_single_spec(
     spec_path: &Path,
     opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
     out_diags: &mut Vec<Diagnostic>,
     summary: &mut VerifySummary,
 ) -> Result<(), PlimsollError> {
@@ -161,16 +171,28 @@ fn verify_single_spec(
         return Ok(());
     };
 
-    verify_behavior_impl(&impl_path, &spec, &display, opts, &mut spec_diags, summary)?;
+    verify_behavior_impl(
+        spec_path,
+        &impl_path,
+        &spec,
+        &display,
+        opts,
+        registry,
+        &mut spec_diags,
+        summary,
+    )?;
     finalize_expect_failure(&spec, &display, spec_diags, out_diags);
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 fn verify_behavior_impl(
+    spec_path: &Path,
     impl_path: &Path,
     spec: &crate::spec::SpecDocument,
     display: &str,
     opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
     spec_diags: &mut Vec<Diagnostic>,
     summary: &mut VerifySummary,
 ) -> Result<(), PlimsollError> {
@@ -215,11 +237,50 @@ fn verify_behavior_impl(
     }
 
     // Stage 6: proof (Z3 contracts + invariants + overflow + panic-freedom + Mermaid FSMs)
-    run_proof_stage(spec, &module, display, opts, spec_diags, summary)?;
+    let spec_canon = std::fs::canonicalize(spec_path).unwrap_or_else(|_| spec_path.to_path_buf());
+    registry.in_progress.insert(spec_canon.clone());
+    let imported = match registry.build_imported_scope(spec_path, &syn_file, opts) {
+        Ok(scope) => scope,
+        Err(msg) => {
+            registry.in_progress.remove(&spec_canon);
+            spec_diags.push(Diagnostic::error("proof", msg).with_spec(display));
+            return Ok(());
+        }
+    };
+    let merged_module = imported.merge_types_into(&module);
+    let proved_fns = run_proof_stage(
+        spec,
+        &merged_module,
+        &imported,
+        display,
+        opts,
+        spec_diags,
+        summary,
+    )?;
+    registry.in_progress.remove(&spec_canon);
     if spec_diags.is_empty() {
-        run_exec_stages(
-            spec, &module, &syn_file, &rs_src, display, opts, spec_diags, summary,
+        let mut constants = module.consts.clone();
+        for c in &spec.constants {
+            if let Ok(v) = parse_int_constant(&c.raw_value) {
+                constants.insert(c.name.clone(), v);
+            }
+        }
+        registry.entries.insert(
+            spec_canon.clone(),
+            VerifiedModuleEntry {
+                spec_path: spec_canon,
+                spec: spec.clone(),
+                module: module.clone(),
+                constants,
+                is_pure: spec.permissions.is_pure(),
+                proved_fns,
+            },
         );
+        run_exec_stages(
+            spec, &module, &syn_file, &rs_src, impl_path, display, opts, spec_diags, summary,
+        );
+    } else if let Some(first) = spec_diags.first() {
+        registry.failed.insert(spec_canon, first.message.clone());
     }
     Ok(())
 }
@@ -230,6 +291,7 @@ fn run_exec_stages(
     module: &crate::analyzer::ParsedModule,
     syn_file: &syn::File,
     rs_src: &str,
+    impl_path: &Path,
     display: &str,
     opts: &VerifyOptions,
     spec_diags: &mut Vec<Diagnostic>,
@@ -246,6 +308,7 @@ fn run_exec_stages(
             module,
             syn_file,
             rs_src,
+            Some(impl_path),
             display,
             opts.z3.cache_dir.as_deref(),
             opts.z3.timeout_secs,
@@ -264,6 +327,7 @@ fn run_exec_stages(
             module,
             syn_file,
             rs_src,
+            Some(impl_path),
             display,
             opts.z3.cache_dir.as_deref(),
             opts.z3.timeout_secs,
@@ -276,11 +340,13 @@ fn run_exec_stages(
 fn run_proof_stage(
     spec: &crate::spec::SpecDocument,
     module: &crate::analyzer::ParsedModule,
+    imported: &ImportedScope,
     display: &str,
     opts: &VerifyOptions,
     spec_diags: &mut Vec<Diagnostic>,
     summary: &mut VerifySummary,
-) -> Result<(), PlimsollError> {
+) -> Result<std::collections::BTreeSet<String>, PlimsollError> {
+    let mut proved_fns = std::collections::BTreeSet::new();
     let fsm_targets: std::collections::BTreeSet<&str> = spec
         .state_machines
         .iter()
@@ -298,10 +364,13 @@ fn run_proof_stage(
             continue;
         }
         if let Some(impl_fn) = module.functions.get(&spec_fn.name) {
-            let outcome = verify_function(spec_fn, impl_fn, spec, module, display, &opts.z3)?;
+            let outcome = verify_function_with_scope(
+                spec_fn, impl_fn, spec, module, imported, display, &opts.z3,
+            )?;
             summary.cache_hits += outcome.cache_hits;
             if outcome.proved {
                 summary.functions_proved += 1;
+                proved_fns.insert(spec_fn.name.clone());
             } else {
                 spec_diags.extend(outcome.diagnostics);
             }
@@ -313,11 +382,14 @@ fn run_proof_stage(
         summary.cache_hits += hits;
         if fsm_diags.is_empty() {
             summary.state_machines_verified += 1;
+            if let Some(target) = &fsm.target_method {
+                proved_fns.insert(target.clone());
+            }
         } else {
             spec_diags.extend(fsm_diags);
         }
     }
-    Ok(())
+    Ok(proved_fns)
 }
 
 fn finalize_expect_failure(

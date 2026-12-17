@@ -7,11 +7,25 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 pub struct CargoManifestInfo {
     /// `[package] name` if declared.
     pub package_name: Option<String>,
+    /// `[package] edition` if declared literally.
+    pub edition: Option<String>,
+    /// `[workspace.package] edition` if declared in a workspace root manifest.
+    pub workspace_edition: Option<String>,
+    /// Optional explicit `[lib] name = "..."`.
+    pub lib_name: Option<String>,
     /// Optional explicit `[lib] path = "..."`.
     pub lib_path: Option<String>,
     /// Direct runtime dependency crate names (`[dependencies]`, `[target.*.dependencies]`,
     /// `[build-dependencies]`), excluding `[dev-dependencies]`.
     pub runtime_deps: BTreeSet<String>,
+    /// Direct runtime `[dependencies]` with an explicit local `path = "..."`, keyed by Rust
+    /// import alias (`-` normalized to `_`).
+    pub path_deps: BTreeMap<String, String>,
+    /// Direct runtime `[dependencies]` inherited via `workspace = true`, keyed by Rust import
+    /// alias (`-` normalized to `_`) to package name (or alias when not renamed).
+    pub workspace_runtime_deps: BTreeMap<String, String>,
+    /// `[workspace.dependencies]` entries with a local `path = "..."`, keyed by dependency name.
+    pub workspace_path_deps: BTreeMap<String, String>,
     /// Whether `[lints.rust]` declares `unsafe_code = "forbid"`.
     pub lints_forbid_unsafe: bool,
     /// Whether `[lints]` declares `workspace = true`.
@@ -53,13 +67,21 @@ pub fn parse_cargo_toml(text: &str) -> CargoManifestInfo {
             in_multiline_array = true;
         }
 
-        if section == "package" && key == "name" {
+        if section == "package" {
+            parse_package_field(key, val, &mut info);
+        } else if section == "workspace.package" && key == "edition" {
             if let Some(s) = parse_toml_string(val) {
-                info.package_name = Some(s);
+                info.workspace_edition = Some(s);
             }
-        } else if section == "lib" && key == "path" {
-            if let Some(s) = parse_toml_string(val) {
-                info.lib_path = Some(s);
+        } else if section == "lib" {
+            if key == "path" {
+                if let Some(s) = parse_toml_string(val) {
+                    info.lib_path = Some(s);
+                }
+            } else if key == "name"
+                && let Some(s) = parse_toml_string(val)
+            {
+                info.lib_name = Some(s);
             }
         } else if section == "lints" && key == "workspace" && val == "true" {
             info.lints_workspace = true;
@@ -67,30 +89,19 @@ pub fn parse_cargo_toml(text: &str) -> CargoManifestInfo {
             info.lints_forbid_unsafe = true;
         } else if section == "workspace.lints.rust" && key == "unsafe_code" && is_forbid_lint(val) {
             info.workspace_lints_forbid_unsafe = true;
+        } else if section == "workspace.dependencies" {
+            parse_workspace_dep_entry(raw_k.trim(), key, val, &mut info);
+        } else if let Some(ws_dep) = section.strip_prefix("workspace.dependencies.") {
+            let dep_key = ws_dep.trim_matches('"').trim_matches('\'');
+            if key == "path"
+                && let Some(p) = parse_toml_string(val)
+            {
+                info.workspace_path_deps.insert(dep_key.to_string(), p);
+            }
         } else if is_runtime_deps_section(&section) {
-            if let Some((alias, field)) = split_unquoted_dotted_key(raw_k.trim()) {
-                if field == "package" {
-                    if let Some(actual) = parse_toml_string(val) {
-                        info.runtime_deps.remove(alias);
-                        info.runtime_deps.insert(actual);
-                    }
-                } else {
-                    info.runtime_deps.insert(alias.to_string());
-                }
-            } else {
-                let pkg_name =
-                    extract_inline_package_rename(val).unwrap_or_else(|| key.to_string());
-                info.runtime_deps.insert(pkg_name);
-            }
+            parse_runtime_dep_entry(&section, raw_k.trim(), key, val, &mut info);
         } else if let Some(dep_name) = runtime_dep_subtable_name(&section) {
-            if key == "package" {
-                if let Some(actual) = parse_toml_string(val) {
-                    info.runtime_deps.remove(dep_name);
-                    info.runtime_deps.insert(actual);
-                }
-            } else {
-                info.runtime_deps.insert(dep_name.to_string());
-            }
+            parse_runtime_dep_subtable_entry(&section, dep_name, key, val, &mut info);
         }
     }
 
@@ -221,13 +232,133 @@ fn is_forbid_lint(val: &str) -> bool {
     false
 }
 
-fn extract_inline_package_rename(val: &str) -> Option<String> {
+fn parse_package_field(key: &str, val: &str, info: &mut CargoManifestInfo) {
+    if key == "name" {
+        if let Some(s) = parse_toml_string(val) {
+            info.package_name = Some(s);
+        }
+    } else if key == "edition"
+        && let Some(s) = parse_toml_string(val)
+    {
+        info.edition = Some(s);
+    }
+}
+
+fn parse_workspace_dep_entry(raw_k: &str, key: &str, val: &str, info: &mut CargoManifestInfo) {
+    if let Some((alias, field)) = split_unquoted_dotted_key(raw_k) {
+        if field == "path"
+            && let Some(p) = parse_toml_string(val)
+        {
+            info.workspace_path_deps.insert(alias.to_string(), p);
+        }
+    } else if let Some(p) = extract_inline_string_field(val, "path") {
+        info.workspace_path_deps.insert(key.to_string(), p);
+    }
+}
+
+fn parse_runtime_dep_entry(
+    section: &str,
+    raw_k: &str,
+    key: &str,
+    val: &str,
+    info: &mut CargoManifestInfo,
+) {
+    let is_normal_dep = section == "dependencies";
+    if let Some((alias, field)) = split_unquoted_dotted_key(raw_k) {
+        if field == "package" {
+            if let Some(actual) = parse_toml_string(val) {
+                info.runtime_deps.remove(alias);
+                info.runtime_deps.insert(actual);
+            }
+        } else {
+            info.runtime_deps.insert(alias.to_string());
+            if is_normal_dep {
+                let norm = alias.replace('-', "_");
+                if field == "path"
+                    && let Some(p) = parse_toml_string(val)
+                {
+                    info.path_deps.insert(norm, p);
+                } else if field == "workspace" && val == "true" {
+                    info.workspace_runtime_deps
+                        .entry(norm)
+                        .or_insert_with(|| alias.to_string());
+                }
+            }
+        }
+    } else {
+        let pkg_name =
+            extract_inline_string_field(val, "package").unwrap_or_else(|| key.to_string());
+        info.runtime_deps.insert(pkg_name.clone());
+        if is_normal_dep {
+            let norm = key.replace('-', "_");
+            if let Some(p) = extract_inline_string_field(val, "path") {
+                info.path_deps.insert(norm, p);
+            } else if extract_inline_bool_field(val, "workspace") == Some(true) {
+                info.workspace_runtime_deps.insert(norm, pkg_name);
+            }
+        }
+    }
+}
+
+fn parse_runtime_dep_subtable_entry(
+    section: &str,
+    dep_name: &str,
+    key: &str,
+    val: &str,
+    info: &mut CargoManifestInfo,
+) {
+    let is_normal_dep = section.starts_with("dependencies.");
+    if key == "package" {
+        if let Some(actual) = parse_toml_string(val) {
+            info.runtime_deps.remove(dep_name);
+            info.runtime_deps.insert(actual.clone());
+            if is_normal_dep {
+                let norm = dep_name.replace('-', "_");
+                if let Some(slot) = info.workspace_runtime_deps.get_mut(&norm) {
+                    *slot = actual;
+                }
+            }
+        }
+    } else {
+        info.runtime_deps.insert(dep_name.to_string());
+        if is_normal_dep {
+            let norm = dep_name.replace('-', "_");
+            if key == "path"
+                && let Some(p) = parse_toml_string(val)
+            {
+                info.path_deps.insert(norm, p);
+            } else if key == "workspace" && val == "true" {
+                info.workspace_runtime_deps
+                    .entry(norm)
+                    .or_insert_with(|| dep_name.to_string());
+            }
+        }
+    }
+}
+
+fn extract_inline_string_field(val: &str, target: &str) -> Option<String> {
     let inner = val.strip_prefix('{')?.strip_suffix('}')?;
     for part in inner.split(',') {
         if let Some((k, v)) = part.split_once('=')
-            && k.trim() == "package"
+            && k.trim() == target
         {
             return parse_toml_string(v.trim());
+        }
+    }
+    None
+}
+
+fn extract_inline_bool_field(val: &str, target: &str) -> Option<bool> {
+    let inner = val.strip_prefix('{')?.strip_suffix('}')?;
+    for part in inner.split(',') {
+        if let Some((k, v)) = part.split_once('=')
+            && k.trim() == target
+        {
+            return match v.trim() {
+                "true" => Some(true),
+                "false" => Some(false),
+                _ => None,
+            };
         }
     }
     None
