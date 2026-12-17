@@ -3,12 +3,17 @@
 //! Walks the full `syn::File` AST—including `*.g.rs` implementations—ignoring `#[allow(...)]`
 //! attributes so agent-owned code can never bypass `## Permissions` rules.
 
+use std::collections::BTreeSet;
+
 use syn::visit::{self, Visit};
 use syn::{
-    Attribute, Expr, ExprUnsafe, Item, ItemFn, ItemForeignMod, ItemImpl, ItemMod, ItemStatic,
-    ItemTrait, Macro, Path, StaticMutability, UseTree,
+    Block, Expr, ExprPath, ExprUnsafe, Item, ItemFn, ItemForeignMod, ItemImpl, ItemMod, ItemStatic,
+    ItemTrait, Macro, Path, QSelf, StaticMutability, Stmt, TypePath, UseTree,
 };
 
+use super::scopes::{
+    collect_block_shadowed_names, collect_unconditional_item_types, is_cfg_test, use_tree_has_glob,
+};
 use crate::spec::{Diagnostic, SpecDocument};
 
 /// Checks a parsed Rust source file against the specification's `## Permissions`.
@@ -17,9 +22,14 @@ pub fn check_capabilities(
     spec: &SpecDocument,
     spec_path: &str,
 ) -> Vec<Diagnostic> {
+    let module_types = collect_unconditional_item_types(&file.items);
+    let lexical_types = module_types.clone();
     let mut visitor = CapabilityVisitor {
         spec,
         spec_path,
+        module_types,
+        lexical_types,
+        in_qself_path: false,
         diagnostics: Vec::new(),
     };
     visitor.visit_file(file);
@@ -29,10 +39,43 @@ pub fn check_capabilities(
 struct CapabilityVisitor<'a> {
     spec: &'a SpecDocument,
     spec_path: &'a str,
+    module_types: BTreeSet<String>,
+    lexical_types: BTreeSet<String>,
+    in_qself_path: bool,
     diagnostics: Vec<Diagnostic>,
 }
 
 impl CapabilityVisitor<'_> {
+    fn visit_qself_and_path(&mut self, qself: Option<&QSelf>, path: &Path) {
+        if let Some(q) = qself {
+            let prev = std::mem::replace(&mut self.in_qself_path, false);
+            visit::visit_qself(self, q);
+            self.in_qself_path = prev;
+        }
+        let prev = std::mem::replace(&mut self.in_qself_path, qself.is_some());
+        self.visit_path(path);
+        self.in_qself_path = prev;
+    }
+
+    fn is_exempt_local_segment(
+        &self,
+        segments: &[String],
+        idx: usize,
+        leading_colon: bool,
+        is_use: bool,
+    ) -> bool {
+        if leading_colon || self.in_qself_path {
+            return false;
+        }
+        if !is_use && idx == 0 {
+            return self.lexical_types.contains(&segments[0]);
+        }
+        if idx == 1 && segments.first().is_some_and(|s| s == "self") {
+            return self.module_types.contains(&segments[1]);
+        }
+        false
+    }
+
     fn require_cap(&mut self, cap: &str, detail: &str) {
         if !self.spec.permissions.allows(cap) {
             self.diagnostics.push(
@@ -57,7 +100,7 @@ impl CapabilityVisitor<'_> {
         }
     }
 
-    fn check_path_segments(&mut self, segments: &[String]) {
+    fn check_path_segments(&mut self, segments: &[String], leading_colon: bool, is_use: bool) {
         if segments.is_empty() {
             return;
         }
@@ -90,70 +133,60 @@ impl CapabilityVisitor<'_> {
                 _ => {}
             }
         }
-        if segments
-            .iter()
-            .any(|s| s == "HashMap" || s == "HashSet" || s == "RandomState")
-        {
-            self.require_cap(
-                "rng",
-                &format!(
-                    "`{joined}` uses ambient OS RandomState; use BTreeMap/BTreeSet in pure modules or allow `rng`"
-                ),
-            );
-        }
-        if segments.iter().any(|s| {
-            matches!(
-                s.as_str(),
-                "SystemTime" | "Instant" | "Command" | "TcpStream" | "TcpListener" | "UdpSocket"
-            )
-        }) {
-            let cap = match segments.last().map(String::as_str) {
-                Some("SystemTime" | "Instant") => "clock",
-                Some("Command") => "process",
-                _ => "net",
-            };
-            self.require_cap(cap, &format!("ambient host API `{joined}`"));
+        for (idx, seg) in segments.iter().enumerate() {
+            if self.is_exempt_local_segment(segments, idx, leading_colon, is_use) {
+                continue;
+            }
+            match seg.as_str() {
+                "HashMap" | "HashSet" | "RandomState" => {
+                    self.require_cap(
+                        "rng",
+                        &format!(
+                            "`{joined}` uses ambient OS RandomState; use BTreeMap/BTreeSet in pure modules or allow `rng`"
+                        ),
+                    );
+                }
+                "SystemTime" | "Instant" => {
+                    self.require_cap("clock", &format!("ambient host API `{joined}`"));
+                }
+                "Command" => {
+                    self.require_cap("process", &format!("ambient host API `{joined}`"));
+                }
+                "TcpStream" | "TcpListener" | "UdpSocket" => {
+                    self.require_cap("net", &format!("ambient host API `{joined}`"));
+                }
+                _ => {}
+            }
         }
     }
 
-    fn walk_use_tree(&mut self, prefix: &mut Vec<String>, tree: &UseTree) {
+    fn walk_use_tree(&mut self, prefix: &mut Vec<String>, tree: &UseTree, leading_colon: bool) {
         match tree {
             UseTree::Path(p) => {
                 prefix.push(p.ident.to_string());
-                self.walk_use_tree(prefix, &p.tree);
+                self.walk_use_tree(prefix, &p.tree, leading_colon);
                 prefix.pop();
             }
             UseTree::Name(n) => {
                 prefix.push(n.ident.to_string());
-                self.check_path_segments(prefix);
+                self.check_path_segments(prefix, leading_colon, true);
                 prefix.pop();
             }
             UseTree::Rename(r) => {
                 prefix.push(r.ident.to_string());
-                self.check_path_segments(prefix);
+                self.check_path_segments(prefix, leading_colon, true);
                 prefix.pop();
             }
             UseTree::Glob(_) => {
-                self.check_path_segments(prefix);
+                self.check_path_segments(prefix, leading_colon, true);
             }
             UseTree::Group(g) => {
                 for item in &g.items {
-                    self.walk_use_tree(prefix, item);
+                    self.walk_use_tree(prefix, item, leading_colon);
                 }
             }
         }
     }
-}
-
-fn is_cfg_test(attrs: &[Attribute]) -> bool {
-    attrs.iter().any(|attr| {
-        if let syn::Meta::List(ml) = &attr.meta
-            && ml.path.is_ident("cfg")
-        {
-            return ml.tokens.to_string().trim() == "test";
-        }
-        false
-    })
 }
 
 fn type_mentions_interior_mutability(ty: &syn::Type) -> Option<&'static str> {
@@ -204,7 +237,48 @@ impl<'ast> Visit<'ast> for CapabilityVisitor<'_> {
         if is_cfg_test(&node.attrs) {
             return;
         }
-        visit::visit_item_mod(self, node);
+        if let Some((_, items)) = &node.content {
+            let inner_types = collect_unconditional_item_types(items);
+            let prev_module = std::mem::replace(&mut self.module_types, inner_types.clone());
+            let prev_lexical = std::mem::replace(&mut self.lexical_types, inner_types);
+            visit::visit_item_mod(self, node);
+            self.module_types = prev_module;
+            self.lexical_types = prev_lexical;
+        } else {
+            visit::visit_item_mod(self, node);
+        }
+    }
+
+    fn visit_block(&mut self, node: &'ast Block) {
+        let has_glob_use = node.stmts.iter().any(|stmt| {
+            matches!(
+                stmt,
+                Stmt::Item(Item::Use(u)) if !is_cfg_test(&u.attrs) && use_tree_has_glob(&u.tree)
+            )
+        });
+        let shadowed = collect_block_shadowed_names(&node.stmts);
+        let own_types =
+            collect_unconditional_item_types(node.stmts.iter().filter_map(|stmt| match stmt {
+                Stmt::Item(item) => Some(item),
+                _ => None,
+            }));
+
+        if !has_glob_use && shadowed.is_empty() && own_types.is_empty() {
+            visit::visit_block(self, node);
+            return;
+        }
+
+        let prev_lexical = self.lexical_types.clone();
+        if has_glob_use {
+            self.lexical_types = own_types;
+        } else {
+            for name in &shadowed {
+                self.lexical_types.remove(name);
+            }
+            self.lexical_types.extend(own_types);
+        }
+        visit::visit_block(self, node);
+        self.lexical_types = prev_lexical;
     }
 
     fn visit_item_fn(&mut self, node: &'ast ItemFn) {
@@ -273,7 +347,7 @@ impl<'ast> Visit<'ast> for CapabilityVisitor<'_> {
                 return;
             }
             let mut prefix = Vec::new();
-            self.walk_use_tree(&mut prefix, &u.tree);
+            self.walk_use_tree(&mut prefix, &u.tree, u.leading_colon.is_some());
             return;
         }
         visit::visit_item(self, node);
@@ -291,10 +365,23 @@ impl<'ast> Visit<'ast> for CapabilityVisitor<'_> {
         visit::visit_expr(self, node);
     }
 
+    fn visit_expr_path(&mut self, node: &'ast ExprPath) {
+        for attr in &node.attrs {
+            self.visit_attribute(attr);
+        }
+        self.visit_qself_and_path(node.qself.as_ref(), &node.path);
+    }
+
+    fn visit_type_path(&mut self, node: &'ast TypePath) {
+        self.visit_qself_and_path(node.qself.as_ref(), &node.path);
+    }
+
     fn visit_path(&mut self, node: &'ast Path) {
         let segs: Vec<String> = node.segments.iter().map(|s| s.ident.to_string()).collect();
-        self.check_path_segments(&segs);
+        self.check_path_segments(&segs, node.leading_colon.is_some(), false);
+        let prev = std::mem::replace(&mut self.in_qself_path, false);
         visit::visit_path(self, node);
+        self.in_qself_path = prev;
     }
 
     fn visit_macro(&mut self, node: &'ast Macro) {
