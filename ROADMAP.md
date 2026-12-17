@@ -8,7 +8,7 @@ Forward-looking priorities for **Plimsoll** (`verifiedmark-rust/0.1`). Shipped w
 ## Next
 - **`_crate.rs.v.md` / `_mod.rs.v.md` Monotonic Manifests & `## Dependencies` Audit:** Enforce crate-level `#![no_std]` + `#![forbid(unsafe_code)]` and `Cargo.toml`/`Cargo.lock` dependency capability ceilings.
 - **`## Interface` & `## Bindings` Trait Subtyping:** Prove Rust `trait` implementations satisfy `## Interface` contracts via Z3 behavioral subtyping overlay.
-- **Cross-Module Verified Core Calls:** Allow one verified `*.g.rs` core to invoke another verified pure core with modular contract substitution.
+- **Cross-Module Verified Core Calls:** Allow one verified `*.g.rs` core to invoke another verified pure core with modular contract substitution, including cross-module `impl From<Src> for Dst` resolution for `?`, `From::from`, and `.into()`.
 
 ## Later
 - **`Pointer width: portable` Dual-Width Proofs:** Automatically discharge `usize`/`isize` proof obligations across both 32-bit (`wasm32`) and 64-bit targets in one pass.

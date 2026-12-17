@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **Scoped Local-Type Shadowing & Accurate Capability Attribution (`analyzer/capabilities.rs`):**
+  - Unconditional module- and block-local `struct`/`enum`/`trait` declarations (e.g., `pub enum Command`, `pub struct Instant`) are no longer falsely flagged as ambient `std` APIs on bare or `self::`-qualified paths, while preserving strict confinement across `use` trees, qualified/leading-colon paths, `#[cfg(...)]`-gated items, nested modules, and inner-block shadowing (`use ...::*`, `use ... as ...`, `type` aliases).
+  - Fixed associated host-API capability attribution (`Instant::now()`, `SystemTime::now()`, `Command::new()`) to match the ambient type segment (`clock` / `process`) rather than the trailing method segment (which previously misreported `'net'`).
+
 ### Added
 - **Richer `syn` → SMT-LIB2 Lowering (Payload `enum`s, `?` + `From::from`, Struct Updates & `&[u8]` Slices):**
   - Full multi-arm `match` destructuring on arbitrary algebraic payload `enum`s (unit, tuple, and struct variants, nested patterns, `..` rest patterns, range patterns `a..=b`, `|` or-patterns with merged bindings, plus payload enum constructors and `is Variant` / `tag(e)` in contracts) with fail-closed cycle detection for recursive types (`smt/payload.rs`, `smt/pat_match.rs`).
