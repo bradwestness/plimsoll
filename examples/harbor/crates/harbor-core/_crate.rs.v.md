@@ -11,3 +11,6 @@ Zero-dependency `#![no_std]` pure domain core for the Harbor Checkout service.
 
 ## Dependencies
 - Only: `none`
+
+## Bindings
+- `discount_policy` = `policies::PercentDiscount`

@@ -405,11 +405,13 @@ impl SpecParser {
                     self.err(msg, Some(line_no), None);
                 }
             }
-            "bindings" => {
-                if let Some(b) = parse_binding_bullet(stripped, line_no) {
-                    self.bindings.push(b);
+            "bindings" if stripped.starts_with("- ") => {
+                match parse_binding_bullet(stripped, line_no) {
+                    Ok(b) => self.bindings.push(b),
+                    Err(msg) => self.err(msg, Some(line_no), None),
                 }
             }
+            "bindings" => {}
             "expect failure" => {
                 if let Some((key, val)) =
                     stripped.strip_prefix("- ").and_then(|s| s.split_once(':'))

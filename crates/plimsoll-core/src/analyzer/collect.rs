@@ -37,11 +37,24 @@ pub struct FromImpl {
     pub block: syn::Block,
 }
 
+/// Collected `impl Trait for SelfTy` block for `## Interface` & `## Bindings` subtyping proofs.
+#[derive(Debug, Clone)]
+pub struct TraitImpl {
+    /// Short trait name (trailing path segment, e.g. `DiscountPolicy`).
+    pub trait_name: String,
+    /// Concrete implementing type name (e.g. `CappedFlatDiscount`).
+    pub self_ty: String,
+    /// Methods defined inside this trait `impl` block, keyed by short method identifier.
+    pub methods: BTreeMap<String, CollectedFn>,
+}
+
 /// Collected Rust declarations from an implementation file (`<module>.rs`).
 #[derive(Debug, Clone)]
 pub struct ParsedModule {
     /// Free functions keyed by name, and inherent methods keyed by `"Type::method"`.
     pub functions: BTreeMap<String, CollectedFn>,
+    /// Collected `impl Trait for Type` blocks (excluding `#[cfg(test)]`).
+    pub trait_impls: Vec<TraitImpl>,
     /// Declared enums mapped to their ordered variant names.
     pub enums: BTreeMap<String, Vec<String>>,
     /// Declared enums mapped to their full variant payload layouts.
@@ -54,6 +67,29 @@ pub struct ParsedModule {
     pub const_names: BTreeSet<String>,
     /// Collected `impl From<Source> for Target` conversions keyed by `(source_ty, target_ty)`.
     pub from_impls: BTreeMap<(String, String), FromImpl>,
+}
+
+impl ParsedModule {
+    /// Resolves `name` as a free function / inherent method in `self.functions`, or as a
+    /// `SelfTy::method` implemented inside a unique `impl Trait for SelfTy` block.
+    pub fn find_fn_or_trait_method(&self, name: &str) -> Option<&CollectedFn> {
+        if let Some(f) = self.functions.get(name) {
+            return Some(f);
+        }
+        let (ty_name, method_name) = name.split_once("::")?;
+        let mut found: Option<&CollectedFn> = None;
+        for ti in &self.trait_impls {
+            if ti.self_ty == ty_name
+                && let Some(m) = ti.methods.get(method_name)
+            {
+                if found.is_some() {
+                    return None;
+                }
+                found = Some(m);
+            }
+        }
+        found
+    }
 }
 
 /// A parsed Rust function or inherent method collected for export and SMT checks.
@@ -74,6 +110,7 @@ pub struct CollectedFn {
 /// Collects functions, methods, structs, enums, constants, and `From` impls from a `syn::File` (ignoring `#[cfg(test)]`).
 pub fn collect_module(file: &syn::File) -> ParsedModule {
     let mut functions = BTreeMap::new();
+    let mut trait_impls = Vec::new();
     let mut enums = BTreeMap::new();
     let mut enum_defs = BTreeMap::new();
     let mut structs = BTreeMap::new();
@@ -120,6 +157,9 @@ pub fn collect_module(file: &syn::File) -> ParsedModule {
                 if let Some(fi) = collect_from_impl(imp) {
                     from_impls.insert((fi.source_ty.clone(), fi.target_ty.clone()), fi);
                 }
+                if let Some(ti) = collect_trait_impl(imp) {
+                    trait_impls.push(ti);
+                }
             }
             Item::Enum(en) if !is_cfg_test(&en.attrs) => {
                 let variants = en.variants.iter().map(|v| v.ident.to_string()).collect();
@@ -158,6 +198,7 @@ pub fn collect_module(file: &syn::File) -> ParsedModule {
 
     ParsedModule {
         functions,
+        trait_impls,
         enums,
         enum_defs,
         structs,
@@ -165,6 +206,36 @@ pub fn collect_module(file: &syn::File) -> ParsedModule {
         const_names,
         from_impls,
     }
+}
+
+fn collect_trait_impl(imp: &syn::ItemImpl) -> Option<TraitImpl> {
+    let (_, trait_path, _) = imp.trait_.as_ref()?;
+    let trait_name = trait_path.segments.last()?.ident.to_string();
+    let self_ty = type_to_compact_string(&imp.self_ty);
+    let mut methods = BTreeMap::new();
+    for item in &imp.items {
+        if let ImplItem::Fn(m) = item
+            && !is_cfg_test(&m.attrs)
+        {
+            let short = m.sig.ident.to_string();
+            let full = format!("{self_ty}::{short}");
+            methods.insert(
+                short,
+                CollectedFn {
+                    name: full,
+                    is_pub: true,
+                    self_type: Some(self_ty.clone()),
+                    sig: m.sig.clone(),
+                    block: m.block.clone(),
+                },
+            );
+        }
+    }
+    Some(TraitImpl {
+        trait_name,
+        self_ty,
+        methods,
+    })
 }
 
 fn extract_const_int(expr: &syn::Expr) -> Option<i128> {

@@ -5,8 +5,8 @@ use std::collections::BTreeSet;
 use syn::{FnArg, ReturnType, Signature};
 
 pub use crate::analyzer::collect::{
-    CollectedFn, EnumVariantFields, EnumVariantInfo, FromImpl, ParsedModule, collect_module,
-    type_to_compact_string,
+    CollectedFn, EnumVariantFields, EnumVariantInfo, FromImpl, ParsedModule, TraitImpl,
+    collect_module, type_to_compact_string,
 };
 use crate::spec::{Diagnostic, DocumentKind, SpecDocument, SpecFunction};
 
@@ -24,7 +24,7 @@ pub fn check_exports(
     let declared: BTreeSet<&str> = spec.functions.iter().map(|f| f.name.as_str()).collect();
 
     for spec_fn in &spec.functions {
-        let Some(impl_fn) = module.functions.get(&spec_fn.name) else {
+        let Some(impl_fn) = module.find_fn_or_trait_method(&spec_fn.name) else {
             diags.push(
                 Diagnostic::error(
                     "export",
@@ -74,7 +74,7 @@ pub fn check_exports(
     diags
 }
 
-fn check_signature_parity(
+pub(crate) fn check_signature_parity(
     spec_fn: &SpecFunction,
     impl_fn: &CollectedFn,
     spec_path: &str,
@@ -105,7 +105,10 @@ fn check_signature_parity(
         .zip(impl_params.iter())
         .enumerate()
     {
-        if impl_name != "_" && impl_name != &spec_p.name {
+        if impl_name != "_"
+            && impl_name != &spec_p.name
+            && impl_name.strip_prefix('_') != Some(spec_p.name.as_str())
+        {
             diags.push(
                 Diagnostic::error(
                     "export",

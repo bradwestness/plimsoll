@@ -6,11 +6,12 @@ use std::path::{Path, PathBuf};
 use crate::PlimsollError;
 use crate::analyzer::exports::FromImpl;
 use crate::analyzer::{ParsedModule, check_capabilities, check_exports, collect_module};
+use crate::manifest::bindings::is_interface_bound_by_ancestors;
 use crate::manifest::{compose_with_ancestors, find_crate_root, resolve_local_path_deps};
 use crate::pipeline::{VerifyOptions, companion_impl_path};
 use crate::smt::imports::{
-    collect_module_refs, copy_named_type, register_qualified_types, register_short_types,
-    resolve_module_spec_path,
+    build_interface_entry, collect_module_refs, copy_named_type, register_qualified_types,
+    register_short_types, resolve_module_spec_path,
 };
 use crate::smt::verify::{parse_int_constant, verify_function_with_scope};
 use crate::smt::verify_state_machine;
@@ -29,6 +30,8 @@ pub struct VerifiedModuleEntry {
     pub constants: BTreeMap<String, i128>,
     /// `true` iff this module is strictly pure (`- Only: pure`, no ambient/effect capabilities).
     pub is_pure: bool,
+    /// `true` iff this entry represents a spec-only `## Interface` contract boundary.
+    pub is_interface: bool,
     /// Names of functions in `spec.functions` that were discharged in Z3 (contracts or FSM).
     pub proved_fns: BTreeSet<String>,
 }
@@ -41,6 +44,8 @@ pub struct ImportedScope {
     pub modules: BTreeMap<String, VerifiedModuleEntry>,
     /// Failed imported verified modules keyed by canonical module path -> failure reason.
     pub failed_modules: BTreeMap<String, String>,
+    /// Referenced `## Interface` modules lacking a binding in any ancestor manifest (`SPEC.md` §10.2).
+    pub unbound_interfaces: Vec<String>,
     /// Imported item aliases (`local_name -> (mod_key, original_name)`).
     pub item_aliases: BTreeMap<String, (String, String)>,
     /// Imported module aliases (`local_mod_alias -> mod_key`).
@@ -186,7 +191,7 @@ impl VerifiedRegistry {
             if dep_canon == caller_canon {
                 continue;
             }
-            self.load_module_into_scope(&mod_key, &dep_canon, opts, &mut scope)?;
+            self.load_module_into_scope(caller_spec_path, &mod_key, &dep_canon, opts, &mut scope)?;
             if let Some(entry) = scope.modules.get(&mod_key).cloned() {
                 if item_ref.is_glob {
                     import_glob_items(&mod_key, &entry, &mut scope);
@@ -217,7 +222,7 @@ impl VerifiedRegistry {
             if dep_canon == caller_canon {
                 continue;
             }
-            self.load_module_into_scope(&mod_key, &dep_canon, opts, &mut scope)?;
+            self.load_module_into_scope(caller_spec_path, &mod_key, &dep_canon, opts, &mut scope)?;
             if let Some(alias) = mod_ref.alias {
                 scope.mod_aliases.insert(alias, mod_key);
             }
@@ -227,6 +232,7 @@ impl VerifiedRegistry {
 
     fn load_module_into_scope(
         &mut self,
+        caller_spec_path: &Path,
         mod_key: &str,
         dep_canon: &Path,
         opts: &VerifyOptions,
@@ -247,6 +253,13 @@ impl VerifiedRegistry {
             return Ok(());
         }
         if let Some(entry) = self.entries.get(dep_canon).cloned() {
+            if entry.is_interface
+                && !is_interface_bound_by_ancestors(caller_spec_path, dep_canon)
+                    .map_err(|e| e.to_string())?
+                && !scope.unbound_interfaces.contains(&mod_key.to_string())
+            {
+                scope.unbound_interfaces.push(mod_key.to_string());
+            }
             register_entry_metadata(mod_key, &entry, scope);
             scope.modules.insert(mod_key.to_string(), entry);
         }
@@ -299,6 +312,9 @@ impl VerifiedRegistry {
         if let Some(first) = comp_diags.first() {
             return Ok(Err(first.message.clone()));
         }
+        if spec.document_kind == DocumentKind::Interface {
+            return Ok(Ok(build_interface_entry(dep_spec_path, spec)));
+        }
         if spec.document_kind != DocumentKind::Behavior {
             return Ok(Err("not a behavior spec".to_string()));
         }
@@ -345,6 +361,7 @@ impl VerifiedRegistry {
             module,
             constants,
             is_pure,
+            is_interface: false,
             proved_fns,
         }))
     }
@@ -375,7 +392,7 @@ fn prove_dependency_functions(
         if fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty() {
             continue;
         }
-        if let Some(impl_fn) = merged_module.functions.get(&spec_fn.name) {
+        if let Some(impl_fn) = merged_module.find_fn_or_trait_method(&spec_fn.name) {
             if !opts.check_only {
                 let outcome = verify_function_with_scope(
                     spec_fn,

@@ -303,3 +303,38 @@ impl<'ast> Visit<'ast> for LocalCallCollector {
         syn::visit::visit_expr_call(self, node);
     }
 }
+
+/// Builds a [`crate::smt::registry::VerifiedModuleEntry`] representing a spec-only `## Interface`
+/// contract boundary for modular consumer verification.
+pub(crate) fn build_interface_entry(
+    dep_spec_path: &Path,
+    spec: crate::spec::SpecDocument,
+) -> crate::smt::registry::VerifiedModuleEntry {
+    let mut constants = BTreeMap::new();
+    for c in &spec.constants {
+        if let Ok(v) = crate::smt::verify::parse_int_constant(&c.raw_value) {
+            constants.insert(c.name.clone(), v);
+        }
+    }
+    let proved_fns = spec.functions.iter().map(|f| f.name.clone()).collect();
+    let is_pure = spec.permissions.is_pure();
+    let empty_mod = ParsedModule {
+        functions: BTreeMap::new(),
+        trait_impls: Vec::new(),
+        enums: BTreeMap::new(),
+        enum_defs: BTreeMap::new(),
+        structs: BTreeMap::new(),
+        consts: constants.clone(),
+        const_names: constants.keys().cloned().collect(),
+        from_impls: BTreeMap::new(),
+    };
+    crate::smt::registry::VerifiedModuleEntry {
+        spec_path: dep_spec_path.to_path_buf(),
+        spec,
+        module: empty_mod,
+        constants,
+        is_pure,
+        is_interface: true,
+        proved_fns,
+    }
+}
