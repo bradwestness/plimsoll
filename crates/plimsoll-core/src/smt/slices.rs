@@ -227,14 +227,72 @@ pub fn smt_is_ascii_alphanumeric_expr(s_smt: &str) -> String {
 }
 
 /// Returns an SMT-LIB2 `Bool` expression asserting `s_smt` contains at least one ASCII control character (`0x00..=0x1F` or `0x7F`).
-///
-/// Expressed as the negation of a single `(re.* ...)` union over the SMT-LIB2 2.6 `String` alphabet
-/// (`0x00000..=0x2FFFF`) excluding `0x00..=0x1F` and `0x7F`, avoiding slow `re.++ re.all`
-/// intersection in older Z3 4.8.x releases.
 pub fn smt_has_control_chars_expr(s_smt: &str) -> String {
     format!(
-        "(not (str.in_re {s_smt} (re.* (re.union (re.range \"\\u{{20}}\" \"\\u{{7e}}\") (re.range \"\\u{{80}}\" \"\\u{{2ffff}}\")))))"
+        "(str.in_re {s_smt} (re.++ re.all (re.union (re.range \"\\u{{0}}\" \"\\u{{1f}}\") (str.to_re \"\\u{{7f}}\")) re.all))"
     )
+}
+
+/// Returns sound tautological ASCII regex implications derived from top-level assumptions
+/// (`is_ascii_alphanumeric` -> `is_ascii_printable` -> `is_ascii` and `not has_control_chars`).
+///
+/// Helps older Z3 4.8.x releases discharge regex-subset obligations by unit propagation
+/// without triggering exponential Kleene-star intersection.
+pub(crate) fn ascii_predicate_implications(assumptions: &[String]) -> Vec<String> {
+    const PREFIX: &str = "(str.in_re ";
+    const PRINTABLE_SUFFIX: &str = " (re.* (re.range \"\\u{20}\" \"\\u{7e}\")))";
+    const ALNUM_SUFFIX: &str =
+        " (re.* (re.union (re.range \"0\" \"9\") (re.range \"A\" \"Z\") (re.range \"a\" \"z\"))))";
+
+    fn extract_balanced<'a>(expr: &'a str, prefix: &str, suffix: &str) -> Option<&'a str> {
+        let inner = expr
+            .trim()
+            .strip_prefix(prefix)?
+            .strip_suffix(suffix)?
+            .trim();
+        if inner.is_empty() {
+            return None;
+        }
+        let mut depth = 0i32;
+        let mut in_str = false;
+        let mut chars = inner.chars().peekable();
+        while let Some(ch) = chars.next() {
+            if in_str {
+                if ch == '"' {
+                    if chars.peek() == Some(&'"') {
+                        chars.next();
+                    } else {
+                        in_str = false;
+                    }
+                }
+            } else if ch == '"' {
+                in_str = true;
+            } else if ch == '(' {
+                depth += 1;
+            } else if ch == ')' {
+                depth -= 1;
+                if depth < 0 {
+                    return None;
+                }
+            }
+        }
+        (!in_str && depth == 0).then_some(inner)
+    }
+
+    let mut derived = std::collections::BTreeSet::new();
+    for raw in assumptions {
+        let printable_target = if let Some(s) = extract_balanced(raw, PREFIX, ALNUM_SUFFIX) {
+            derived.insert(smt_is_ascii_printable_expr(s));
+            Some(s)
+        } else {
+            extract_balanced(raw, PREFIX, PRINTABLE_SUFFIX)
+        };
+        if let Some(s) = printable_target {
+            derived.insert(smt_is_ascii_expr(s));
+            derived.insert(format!("(not {})", smt_has_control_chars_expr(s)));
+        }
+    }
+    derived.into_iter().collect()
 }
 
 /// Lowers `&str` / `String` std methods (`is_empty`, `is_ascii`, `len`, `starts_with`, `ends_with`, `contains`).

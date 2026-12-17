@@ -232,13 +232,14 @@ pub(crate) fn discharge_obligations(
 ) -> Result<crate::smt::verify::ProofOutcome, PlimsollError> {
     let mut cache_hits = 0usize;
     let mut diagnostics = Vec::new();
+    let derived = crate::smt::slices::ascii_predicate_implications(assumptions);
     for (label, goal) in obligations {
         let mut script = String::from("(set-logic ALL)\n");
         for d in decls {
             script.push_str(d);
             script.push('\n');
         }
-        for a in assumptions {
+        for a in assumptions.iter().chain(derived.iter()) {
             script.push_str("(assert ");
             script.push_str(a);
             script.push_str(")\n");
