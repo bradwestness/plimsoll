@@ -201,7 +201,7 @@ fn expand_cap_set(caps: &[String]) -> BTreeSet<String> {
     set
 }
 
-fn compose_permissions(
+pub(crate) fn compose_permissions(
     parent: &SpecPermissions,
     parent_src: &str,
     child: &SpecPermissions,
@@ -310,7 +310,7 @@ fn compose_permissions(
     }
 }
 
-fn overflow_code(mode: OverflowMode) -> u8 {
+pub(crate) fn overflow_code(mode: OverflowMode) -> u8 {
     match mode {
         OverflowMode::Unbounded => 0,
         OverflowMode::Checked => 1,
@@ -320,7 +320,7 @@ fn overflow_code(mode: OverflowMode) -> u8 {
     }
 }
 
-fn pointer_width_code(width: PointerWidth) -> u8 {
+pub(crate) fn pointer_width_code(width: PointerWidth) -> u8 {
     match width {
         PointerWidth::Bits64 => 0,
         PointerWidth::Bits32 => 1,

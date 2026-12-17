@@ -285,15 +285,19 @@ pub fn parse_invariant_bullet(stripped: &str, line: usize) -> Result<SpecInvaria
 }
 
 /// Parses an interface binding bullet (`iface` = `impl`).
-pub fn parse_binding_bullet(stripped: &str, line: usize) -> Option<SpecBinding> {
-    let body = stripped.strip_prefix("- ")?;
-    let (left, right) = body.split_once('=')?;
+pub fn parse_binding_bullet(stripped: &str, line: usize) -> Result<SpecBinding, String> {
+    let body = stripped
+        .strip_prefix("- ")
+        .ok_or_else(|| format!("malformed binding declaration '{stripped}'"))?;
+    let (left, right) = body.split_once('=').ok_or_else(|| {
+        format!("malformed binding declaration '{stripped}' (expected `iface` = `impl`)")
+    })?;
     let iface = unwrap_backticks(left).unwrap_or_else(|| left.trim());
     let imp = unwrap_backticks(right).unwrap_or_else(|| right.trim());
     if iface.is_empty() || imp.is_empty() {
-        return None;
+        return Err(format!("malformed binding declaration '{stripped}'"));
     }
-    Some(SpecBinding {
+    Ok(SpecBinding {
         interface: iface.to_string(),
         implementation: imp.to_string(),
         line,

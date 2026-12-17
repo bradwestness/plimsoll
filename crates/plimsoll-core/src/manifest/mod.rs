@@ -1,5 +1,7 @@
 //! Monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest composition and crate/dependency auditing.
 
+pub mod bindings;
+pub(crate) mod bindings_resolve;
 pub mod compose;
 pub mod crate_audit;
 pub mod deps_audit;

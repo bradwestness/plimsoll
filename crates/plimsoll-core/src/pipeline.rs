@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 use crate::analyzer::{check_capabilities, check_exports, collect_module};
+use crate::manifest::bindings::verify_bindings;
 use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
 use crate::smt::registry::{ImportedScope, VerifiedModuleEntry, VerifiedRegistry};
 use crate::smt::verify::{parse_int_constant, verify_function_with_scope};
@@ -134,6 +135,12 @@ fn verify_single_spec(
         if is_crate_manifest(spec_path) {
             spec_diags.extend(audit_crate_manifest(spec_path, &spec, &display)?);
         }
+        if spec_diags.is_empty() && !spec.bindings.is_empty() {
+            let b_out = verify_bindings(spec_path, &spec, &display, opts, registry)?;
+            summary.functions_proved += b_out.functions_proved;
+            summary.cache_hits += b_out.cache_hits;
+            spec_diags.extend(b_out.diagnostics);
+        }
         finalize_expect_failure(&spec, &display, spec_diags, out_diags);
         return Ok(());
     }
@@ -170,6 +177,17 @@ fn verify_single_spec(
         finalize_expect_failure(&spec, &display, spec_diags, out_diags);
         return Ok(());
     };
+
+    if !spec.bindings.is_empty() {
+        let b_out = verify_bindings(spec_path, &spec, &display, opts, registry)?;
+        summary.functions_proved += b_out.functions_proved;
+        summary.cache_hits += b_out.cache_hits;
+        spec_diags.extend(b_out.diagnostics);
+        if !spec_diags.is_empty() {
+            finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+            return Ok(());
+        }
+    }
 
     verify_behavior_impl(
         spec_path,
@@ -247,6 +265,22 @@ fn verify_behavior_impl(
             return Ok(());
         }
     };
+    if !imported.unbound_interfaces.is_empty() {
+        registry.in_progress.remove(&spec_canon);
+        for iface in &imported.unbound_interfaces {
+            spec_diags.push(
+                Diagnostic::error(
+                    "dependencies",
+                    format!(
+                        "unbound interface '{iface}' referenced by '{display}' (bind it in an ancestor manifest's '## Bindings' section)"
+                    ),
+                )
+                .with_spec(display)
+                .with_target(iface),
+            );
+        }
+        return Ok(());
+    }
     let merged_module = imported.merge_types_into(&module);
     let proved_fns = run_proof_stage(
         spec,
@@ -273,6 +307,7 @@ fn verify_behavior_impl(
                 module: module.clone(),
                 constants,
                 is_pure: spec.permissions.is_pure(),
+                is_interface: false,
                 proved_fns,
             },
         );
@@ -363,7 +398,7 @@ fn run_proof_stage(
         {
             continue;
         }
-        if let Some(impl_fn) = module.functions.get(&spec_fn.name) {
+        if let Some(impl_fn) = module.find_fn_or_trait_method(&spec_fn.name) {
             let outcome = verify_function_with_scope(
                 spec_fn, impl_fn, spec, module, imported, display, &opts.z3,
             )?;
