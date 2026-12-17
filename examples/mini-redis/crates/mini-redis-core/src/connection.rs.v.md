@@ -9,7 +9,7 @@ Closed-world Redis client connection lifecycle covering normal command mode, Pub
 - Overflow: checked
 - Panic: forbid
 
-## States
+## State Machine
 - Verify: `transition`
 
 ```mermaid

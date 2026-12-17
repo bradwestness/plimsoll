@@ -49,7 +49,6 @@ pub fn smt_u8_to_bv8(val: &SmtVal, overflow: OverflowMode) -> Result<String, Str
     }
     match overflow {
         OverflowMode::Bv => Ok(smt.to_string()),
-        OverflowMode::Bv32 | OverflowMode::Bv64 => Ok(format!("((_ extract 7 0) {smt})")),
         OverflowMode::Checked | OverflowMode::Unbounded => Ok(format!("((_ int2bv 8) {smt})")),
     }
 }
@@ -58,8 +57,6 @@ pub fn smt_u8_to_bv8(val: &SmtVal, overflow: OverflowMode) -> Result<String, Str
 pub fn smt_bv8_to_u8(bv8_expr: &str, overflow: OverflowMode) -> SmtVal {
     let expr = match overflow {
         OverflowMode::Bv => bv8_expr.to_string(),
-        OverflowMode::Bv32 => format!("((_ zero_extend 24) {bv8_expr})"),
-        OverflowMode::Bv64 => format!("((_ zero_extend 56) {bv8_expr})"),
         OverflowMode::Checked | OverflowMode::Unbounded => format!("(bv2int {bv8_expr})"),
     };
     SmtVal::Scalar {
@@ -217,7 +214,26 @@ pub fn lower_bytes_index(
     ))
 }
 
-/// Lowers `&str` / `String` methods (`is_empty`, `is_ascii`, `len`, `starts_with`, `ends_with`, `contains`).
+/// Returns an SMT-LIB2 `Bool` expression asserting every character in `s_smt` is printable ASCII (`0x20..=0x7E`).
+pub fn smt_is_ascii_printable_expr(s_smt: &str) -> String {
+    format!("(str.in_re {s_smt} (re.* (re.range \"\\u{{20}}\" \"\\u{{7e}}\")))")
+}
+
+/// Returns an SMT-LIB2 `Bool` expression asserting every character in `s_smt` is ASCII alphanumeric (`[A-Za-z0-9]`).
+pub fn smt_is_ascii_alphanumeric_expr(s_smt: &str) -> String {
+    format!(
+        "(str.in_re {s_smt} (re.* (re.union (re.range \"0\" \"9\") (re.range \"A\" \"Z\") (re.range \"a\" \"z\"))))"
+    )
+}
+
+/// Returns an SMT-LIB2 `Bool` expression asserting `s_smt` contains at least one ASCII control character (`0x00..=0x1F` or `0x7F`).
+pub fn smt_has_control_chars_expr(s_smt: &str) -> String {
+    format!(
+        "(str.in_re {s_smt} (re.++ re.all (re.union (re.range \"\\u{{0}}\" \"\\u{{1f}}\") (str.to_re \"\\u{{7f}}\")) re.all))"
+    )
+}
+
+/// Lowers `&str` / `String` std methods (`is_empty`, `is_ascii`, `len`, `starts_with`, `ends_with`, `contains`).
 pub fn lower_str_method_call(
     ctx: &mut LowerCtx<'_>,
     method: &str,

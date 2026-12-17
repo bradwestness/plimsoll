@@ -11,15 +11,15 @@ use plimsoll_core::mcp::{guide_markdown, run_mcp_stdio};
 use plimsoll_core::pipeline::{VerifyOptions, verify_paths};
 use plimsoll_core::smt::z3::{Z3Config, z3_version};
 use plimsoll_core::smt::{Z3ProvisionEnv, resolve_z3};
-use plimsoll_core::spec::{Diagnostic, VerifyReport, VerifySummary, parse_document};
-use plimsoll_core::{AST_SCHEMA_VERSION, PROFILE_ID, REPORT_SCHEMA_VERSION};
+use plimsoll_core::spec::{VerifyReport, parse_document};
+use plimsoll_core::{AST_SCHEMA_VERSION, PROFILE_ID};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "cargo-plimsoll",
     bin_name = "cargo plimsoll",
     version,
-    about = "VerifiedMark (verifiedmark-rust/0.1) formal verification & capability confinement for Rust"
+    about = "VerifiedMark (verifiedmark-rust/0.2) formal verification & capability confinement for Rust"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -63,7 +63,7 @@ enum PlimsollCommand {
     },
     /// Print the concise Plimsoll Rust Profile authoring guide.
     Guide,
-    /// Parse a single `*.rs.v.md` file (or `-` for stdin) and emit `verifiedmark-ast/0.1` JSON.
+    /// Parse a single `*.rs.v.md` file (or `-` for stdin) and emit `verifiedmark-ast/0.2` JSON.
     Parse {
         /// Spec file path or `-` for stdin.
         file: String,
@@ -73,7 +73,7 @@ enum PlimsollCommand {
         /// Paths to spec files or directories.
         #[arg(default_value = ".")]
         paths: Vec<PathBuf>,
-        /// Emit canonical `verifiedmark-report/0.1` JSON.
+        /// Emit canonical `verifiedmark-report/0.2` JSON.
         #[arg(long)]
         json: bool,
     },
@@ -82,7 +82,7 @@ enum PlimsollCommand {
         /// Paths to spec files or directories.
         #[arg(default_value = ".")]
         paths: Vec<PathBuf>,
-        /// Emit canonical `verifiedmark-report/0.1` JSON.
+        /// Emit canonical `verifiedmark-report/0.2` JSON.
         #[arg(long)]
         json: bool,
         /// Per-obligation Z3 timeout in seconds (clamped to `1..=300`).
@@ -279,16 +279,28 @@ fn run_parse(file: &str) -> Result<bool, String> {
         (text, Some(file))
     };
     let parsed = parse_document(&text, path_opt);
-    let payload = serde_json::json!({
-        "schema_version": AST_SCHEMA_VERSION,
-        "profile": PROFILE_ID,
-        "passed": parsed.passed(),
-        "spec": parsed.spec,
-        "diagnostics": parsed.diagnostics,
-    });
-    let pretty = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+    let is_ok = parsed.passed();
+    let mut payload = serde_json::Map::new();
+    payload.insert(
+        "schema_version".to_string(),
+        serde_json::json!(AST_SCHEMA_VERSION),
+    );
+    payload.insert("profile".to_string(), serde_json::json!(PROFILE_ID));
+    payload.insert("passed".to_string(), serde_json::json!(is_ok));
+    if let Some(spec) = parsed.spec {
+        payload.insert(
+            "spec".to_string(),
+            serde_json::to_value(spec).map_err(|e| e.to_string())?,
+        );
+    }
+    payload.insert(
+        "diagnostics".to_string(),
+        serde_json::to_value(parsed.diagnostics).map_err(|e| e.to_string())?,
+    );
+    let pretty = serde_json::to_string_pretty(&serde_json::Value::Object(payload))
+        .map_err(|e| e.to_string())?;
     println!("{pretty}");
-    Ok(parsed.passed())
+    Ok(is_ok)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -336,14 +348,7 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
                 .error
                 .unwrap_or_else(|| "Z3 solver is unavailable.".to_string());
             if as_json {
-                let report = VerifyReport {
-                    schema_version: REPORT_SCHEMA_VERSION.to_string(),
-                    profile: PROFILE_ID.to_string(),
-                    passed: false,
-                    stage: "proof".to_string(),
-                    diagnostics: vec![Diagnostic::error("proof", msg)],
-                    summary: VerifySummary::default(),
-                };
+                let report = VerifyReport::tool_error(msg);
                 let out = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
                 println!("{out}");
                 return Ok(false);
@@ -351,7 +356,11 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
             return Err(msg);
         }
     }
-    let opts = VerifyOptions { z3, check_only };
+    let opts = VerifyOptions {
+        z3,
+        check_only,
+        ..VerifyOptions::default()
+    };
     let report = verify_paths(paths, &opts).map_err(|e| e.to_string())?;
 
     if as_json {
@@ -359,26 +368,27 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
         println!("{out}");
     } else if report.passed {
         let mut extras = String::new();
-        if report.summary.scenarios_passed > 0 {
-            let _ = write!(extras, ", {} scenario(s)", report.summary.scenarios_passed);
+        let scenarios = report.scenarios_passed();
+        if scenarios > 0 {
+            let _ = write!(extras, ", {scenarios} scenario(s)");
         }
-        if report.summary.fuzz_runs_passed > 0 {
-            let _ = write!(extras, ", {} fuzz run(s)", report.summary.fuzz_runs_passed);
+        if report.summary.fuzz_runs > 0 {
+            let _ = write!(extras, ", {} fuzz run(s)", report.summary.fuzz_runs);
         }
-        if report.summary.simulate_seeds_passed > 0 {
+        if report.summary.simulations_run > 0 {
             let _ = write!(
                 extras,
                 ", {} simulate seed(s)",
-                report.summary.simulate_seeds_passed
+                report.summary.simulations_run
             );
         }
         println!(
             "Plimsoll verification passed: {} spec(s), {} function(s) proved ({} cache hit(s)), {} FSM(s), {} example row(s){extras}.",
             report.summary.specs_checked,
-            report.summary.functions_proved,
-            report.summary.cache_hits,
+            report.summary.proofs_proved,
+            report.summary.proofs_cached,
             report.summary.state_machines_verified,
-            report.summary.example_rows
+            report.summary.examples_checked
         );
     } else {
         eprintln!(
@@ -405,7 +415,7 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
 const STARTER_SPEC: &str = "\
 # verified/quota
 
-Starter VerifiedMark Rust Profile (`verifiedmark-rust/0.1`) specification.
+Starter VerifiedMark Rust Profile (`verifiedmark-rust/0.2`) specification.
 
 ## Permissions
 - Only: `pure`

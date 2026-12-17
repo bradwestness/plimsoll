@@ -112,6 +112,17 @@ impl<T: __PlimsollBytes + ?Sized> __PlimsollBytes for &T { fn __as_bytes(&self) 
 
 fn __plimsoll_as_bytes<T: __PlimsollBytes + ?Sized>(v: &T) -> &[u8] { v.__as_bytes() }
 fn __plimsoll_len<T: __PlimsollLen>(v: T) -> usize { v.__len() }
+fn __plimsoll_is_empty<T: __PlimsollLen>(v: T) -> bool { v.__len() == 0 }
+fn __plimsoll_is_ascii<T: __PlimsollBytes>(v: T) -> bool { v.__as_bytes().is_ascii() }
+fn __plimsoll_is_ascii_printable<T: __PlimsollBytes>(v: T) -> bool {
+    v.__as_bytes().iter().all(|&b| (0x20..=0x7E).contains(&b))
+}
+fn __plimsoll_is_ascii_alphanumeric<T: __PlimsollBytes>(v: T) -> bool {
+    v.__as_bytes().iter().all(|b| b.is_ascii_alphanumeric())
+}
+fn __plimsoll_has_control_chars<T: __PlimsollBytes>(v: T) -> bool {
+    v.__as_bytes().iter().any(|&b| b <= 0x1F || b == 0x7F)
+}
 fn __plimsoll_starts_with<A: __PlimsollBytes, B: __PlimsollBytes>(a: A, b: B) -> bool {
     a.__as_bytes().starts_with(b.__as_bytes())
 }

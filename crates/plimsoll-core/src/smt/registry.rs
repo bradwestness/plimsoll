@@ -10,8 +10,8 @@ use crate::manifest::bindings::is_interface_bound_by_ancestors;
 use crate::manifest::{compose_with_ancestors, find_crate_root, resolve_local_path_deps};
 use crate::pipeline::{VerifyOptions, companion_impl_path};
 use crate::smt::imports::{
-    build_interface_entry, collect_module_refs, copy_named_type, register_qualified_types,
-    register_short_types, resolve_module_spec_path,
+    build_interface_entry, collect_local_type_names, collect_module_refs, copy_named_type,
+    register_qualified_types, register_short_types, resolve_module_spec_path,
 };
 use crate::smt::verify::{parse_int_constant, verify_function_with_scope};
 use crate::smt::verify_state_machine;
@@ -177,6 +177,7 @@ impl VerifiedRegistry {
             .map(resolve_local_path_deps)
             .unwrap_or_default();
 
+        let local_types = collect_local_type_names(syn_file);
         let refs = collect_module_refs(syn_file);
         for item_ref in refs.items {
             let Some((mod_key, spec_path)) = resolve_module_spec_path(
@@ -194,7 +195,7 @@ impl VerifiedRegistry {
             self.load_module_into_scope(caller_spec_path, &mod_key, &dep_canon, opts, &mut scope)?;
             if let Some(entry) = scope.modules.get(&mod_key).cloned() {
                 if item_ref.is_glob {
-                    import_glob_items(&mod_key, &entry, &mut scope);
+                    import_glob_items(&mod_key, &entry, &local_types, &mut scope);
                 } else if let Some(item_name) = &item_ref.item_name {
                     let alias = item_ref.alias.as_deref().unwrap_or(item_name);
                     if item_name == "self" {
@@ -266,7 +267,7 @@ impl VerifiedRegistry {
         Ok(())
     }
 
-    fn verify_dependency_spec(
+    pub(crate) fn verify_dependency_spec(
         &mut self,
         dep_spec_path: &Path,
         opts: &VerifyOptions,
@@ -456,7 +457,12 @@ fn register_entry_metadata(mod_key: &str, entry: &VerifiedModuleEntry, scope: &m
     }
 }
 
-fn import_glob_items(mod_key: &str, entry: &VerifiedModuleEntry, scope: &mut ImportedScope) {
+fn import_glob_items(
+    mod_key: &str,
+    entry: &VerifiedModuleEntry,
+    local_types: &BTreeSet<String>,
+    scope: &mut ImportedScope,
+) {
     for f in &entry.spec.functions {
         scope
             .item_aliases
@@ -470,6 +476,9 @@ fn import_glob_items(mod_key: &str, entry: &VerifiedModuleEntry, scope: &mut Imp
         .chain(entry.module.enums.keys())
         .chain(entry.module.enum_defs.keys())
     {
+        if local_types.contains(name) {
+            continue;
+        }
         scope
             .item_aliases
             .entry(name.clone())

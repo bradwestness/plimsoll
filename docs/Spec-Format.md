@@ -1,6 +1,6 @@
 # Plimsoll Spec Format (`*.rs.v.md`)
 
-Plimsoll implements **[VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[Rust Profile (`verifiedmark-rust/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**.
+Plimsoll implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**.
 
 ## Idiomatic Module Pairing & Diff Hygiene
 
@@ -40,7 +40,7 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 
 ## Rust Verification Limits (`## Limits`)
 
-- `- Overflow: checked | unbounded | bv | wrapping | bv32 | bv64`
+- `- Overflow: checked | unbounded | bv`
 - `- Panic: forbid | allow` (default `forbid`: proves `.unwrap()`, `.expect()`, `.clamp(lo, hi)`, indexing, div/rem-by-zero, shift bounds, and `panic!()` unreachable)
 - `- Pointer width: 64 | 32 | portable`
 
@@ -58,4 +58,4 @@ Place `_crate.rs.v.md` at a crate root (beside `Cargo.toml`) or `_mod.rs.v.md` i
 
 - **Monotonic inheritance:** Ancestor manifests compose outermost-first. Descendants inherit omitted `## Permissions` / `## Limits` and may narrow them, but may never widen capabilities or weaken `Overflow`, `Panic: forbid`, or `Pointer width: portable`.
 - **Crate-level hardening:** Pure/alloc `_crate.rs.v.md` manifests enforce `#![no_std]` and `#![forbid(unsafe_code)]` (or `[lints.rust] unsafe_code = "forbid"` / workspace lint inheritance) on the crate root.
-- **Dependency audit (`## Dependencies`):** Audits `Cargo.toml` runtime dependencies (`[dependencies]`, `[target.*.dependencies]`, `[build-dependencies]`, excluding `[dev-dependencies]`) and `Cargo.lock` transitive runtime closures against `- Only: none | <crates>`, `- Allow:`, `- Deny:`, `- Transitive: forbid`, and per-crate capability ceilings (``- `crate_name`: `pure` ``).
+- **Dependency audit (`## Dependencies`):** Audits `Cargo.toml` runtime dependencies (`[dependencies]`, `[target.*.dependencies]`, excluding `[dev-dependencies]` and `[build-dependencies]`) and `Cargo.lock` transitive runtime closures (failing closed when `Cargo.lock` is missing under `- Transitive: forbid`) against `- Only: none | <crates>`, `- Allow:`, `- Deny:`, `- Transitive: forbid | allow`, and per-crate capability ceilings (``- `crate_name`: `pure` ``).

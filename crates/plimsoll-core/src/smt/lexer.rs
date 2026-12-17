@@ -23,8 +23,6 @@ pub enum Token {
     Comma,
     /// `.`
     Dot,
-    /// `!`
-    Bang,
     /// `+`
     Plus,
     /// `-`
@@ -41,14 +39,10 @@ pub enum Token {
     Shr,
     /// `&`
     Amp,
-    /// `&&`
-    AmpAmp,
     /// `^`
     Caret,
     /// `|`
     Pipe,
-    /// `||`
-    PipePipe,
     /// `<`
     Lt,
     /// `<=`
@@ -61,8 +55,6 @@ pub enum Token {
     EqEq,
     /// `!=`
     Ne,
-    /// `=>`
-    FatArrow,
     /// End of input.
     Eof,
 }
@@ -138,12 +130,22 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
             ('>', Some('=')) => (Token::Ge, 2),
             ('>', _) => (Token::Gt, 1),
             ('=', Some('=')) => (Token::EqEq, 2),
-            ('=', Some('>')) => (Token::FatArrow, 2),
+            ('=', Some('>')) => {
+                return Err(
+                    "operator '=>' was removed in VerifiedMark v0.2; use 'implies'".to_string(),
+                );
+            }
             ('!', Some('=')) => (Token::Ne, 2),
-            ('!', _) => (Token::Bang, 1),
-            ('&', Some('&')) => (Token::AmpAmp, 2),
+            ('!', _) => {
+                return Err("operator '!' was removed in VerifiedMark v0.2; use 'not'".to_string());
+            }
+            ('&', Some('&')) => {
+                return Err("operator '&&' was removed in VerifiedMark v0.2; use 'and'".to_string());
+            }
             ('&', _) => (Token::Amp, 1),
-            ('|', Some('|')) => (Token::PipePipe, 2),
+            ('|', Some('|')) => {
+                return Err("operator '||' was removed in VerifiedMark v0.2; use 'or'".to_string());
+            }
             ('|', _) => (Token::Pipe, 1),
             _ => {
                 return Err(format!(
@@ -194,19 +196,59 @@ fn lex_string(chars: &[char], start: usize) -> Result<(Token, usize), String> {
                     return Err("unterminated escape sequence in string literal".to_string());
                 };
                 match esc {
-                    '"' => out.push('"'),
-                    '\\' => out.push('\\'),
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    '0' => out.push('\0'),
+                    '"' => {
+                        out.push('"');
+                        i += 1;
+                    }
+                    '\'' => {
+                        out.push('\'');
+                        i += 1;
+                    }
+                    '|' => {
+                        out.push('|');
+                        i += 1;
+                    }
+                    '\\' => {
+                        out.push('\\');
+                        i += 1;
+                    }
+                    'n' => {
+                        out.push('\n');
+                        i += 1;
+                    }
+                    'r' => {
+                        out.push('\r');
+                        i += 1;
+                    }
+                    't' => {
+                        out.push('\t');
+                        i += 1;
+                    }
+                    '0' => {
+                        out.push('\0');
+                        i += 1;
+                    }
+                    'x' => {
+                        let (byte, next_i) = lex_hex_byte(chars, i + 1)?;
+                        if byte > 0x7F {
+                            return Err(format!(
+                                "non-ASCII '\\x{byte:02x}' in contract string literal (use b\"...\" or \\uXXXX)"
+                            ));
+                        }
+                        out.push(byte as char);
+                        i = next_i;
+                    }
+                    'u' => {
+                        let (ch, next_i) = lex_unicode4(chars, i + 1)?;
+                        out.push(ch);
+                        i = next_i;
+                    }
                     other => {
                         return Err(format!(
                             "unsupported escape '\\{other}' in contract string literal"
                         ));
                     }
                 }
-                i += 1;
             }
             ch => {
                 out.push(ch);
@@ -224,9 +266,16 @@ fn lex_byte_string(chars: &[char], quote_idx: usize) -> Result<(Token, usize), S
         match chars[i] {
             '"' => return Ok((Token::ByteStr(out), i + 1)),
             '\\' => {
-                let (byte, next_i) = lex_byte_escape(chars, i + 1)?;
-                out.push(byte);
-                i = next_i;
+                if chars.get(i + 1) == Some(&'u') {
+                    let (ch, next_i) = lex_unicode4(chars, i + 2)?;
+                    let mut buf = [0u8; 4];
+                    out.extend_from_slice(ch.encode_utf8(&mut buf).as_bytes());
+                    i = next_i;
+                } else {
+                    let (byte, next_i) = lex_byte_escape(chars, i + 1)?;
+                    out.push(byte);
+                    i = next_i;
+                }
             }
             ch if ch.is_ascii() => {
                 out.push(ch as u8);
@@ -262,20 +311,34 @@ fn lex_byte_escape(chars: &[char], esc_idx: usize) -> Result<(u8, usize), String
     match esc {
         '"' => Ok((b'"', esc_idx + 1)),
         '\'' => Ok((b'\'', esc_idx + 1)),
+        '|' => Ok((b'|', esc_idx + 1)),
         '\\' => Ok((b'\\', esc_idx + 1)),
         'n' => Ok((b'\n', esc_idx + 1)),
         'r' => Ok((b'\r', esc_idx + 1)),
         't' => Ok((b'\t', esc_idx + 1)),
         '0' => Ok((0, esc_idx + 1)),
-        'x' => {
-            let (Some(&h1), Some(&h2)) = (chars.get(esc_idx + 1), chars.get(esc_idx + 2)) else {
-                return Err("incomplete \\xNN hex escape in byte literal".to_string());
-            };
-            let hex: String = [h1, h2].into_iter().collect();
-            let val = u8::from_str_radix(&hex, 16)
-                .map_err(|_| format!("invalid hex byte escape '\\x{hex}'"))?;
-            Ok((val, esc_idx + 3))
-        }
+        'x' => lex_hex_byte(chars, esc_idx + 1),
         other => Err(format!("unsupported escape '\\{other}' in byte literal")),
     }
+}
+
+fn lex_hex_byte(chars: &[char], idx: usize) -> Result<(u8, usize), String> {
+    let (Some(&h1), Some(&h2)) = (chars.get(idx), chars.get(idx + 1)) else {
+        return Err("incomplete \\xNN hex escape in literal".to_string());
+    };
+    let hex: String = [h1, h2].into_iter().collect();
+    let val = u8::from_str_radix(&hex, 16).map_err(|_| format!("invalid hex escape '\\x{hex}'"))?;
+    Ok((val, idx + 2))
+}
+
+fn lex_unicode4(chars: &[char], idx: usize) -> Result<(char, usize), String> {
+    let Some(slice) = chars.get(idx..idx + 4) else {
+        return Err("incomplete \\uXXXX Unicode escape in literal".to_string());
+    };
+    let hex: String = slice.iter().collect();
+    let code =
+        u32::from_str_radix(&hex, 16).map_err(|_| format!("invalid Unicode escape '\\u{hex}'"))?;
+    let ch = char::from_u32(code)
+        .ok_or_else(|| format!("invalid Unicode scalar U+{code:04X} in literal"))?;
+    Ok((ch, idx + 4))
 }

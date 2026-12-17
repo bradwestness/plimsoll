@@ -9,7 +9,7 @@
 
 [Website](https://plimsoll.westness.cc) · [Docs.rs](https://docs.rs/plimsoll) · [Wiki](https://github.com/bradwestness/plimsoll/wiki) · [Roadmap](https://github.com/bradwestness/plimsoll/blob/main/ROADMAP.md) · [Changelog](https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md)
 
-**Plimsoll** (`cargo plimsoll`) brings an agent-first, **[VerifiedMark](https://verifiedmark.westness.cc/)** (`*.rs.v.md`) specification, capability-confinement, panic-freedom, and Z3 formal verification workflow to everyday **stable Rust**—implementing [VerifiedMark Core `v0.1`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) and the canonical [Rust Profile (`verifiedmark-rust/0.1`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
+**Plimsoll** (`cargo plimsoll`) brings an agent-first, **[VerifiedMark](https://verifiedmark.westness.cc/)** (`*.rs.v.md`) specification, capability-confinement, panic-freedom, and Z3 formal verification workflow to everyday **stable Rust**—implementing [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) and the canonical [Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
 
 > *"Keep your Cargo above the Plimsoll line."*
 
@@ -63,7 +63,7 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 | :--- | :--- |
 | **`plimsoll`** | Zero-bloat `#![no_std]` `[dev-dependencies]` crate exposing `spec_tests!` (compiling Markdown tables into `#[test]` functions) and optional deterministic `sim::SimHost`. |
 | **`plimsoll-macros`** | Proc-macro crate backing `plimsoll::spec_tests!`. |
-| **`plimsoll-core`** | Full `*.rs.v.md` parser, monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest & `Cargo.toml`/`Cargo.lock` dependency auditor, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8/9 `#### Scenario:` / `#### Fuzz` / `#### Simulate` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
+| **`plimsoll-core`** | Full `*.rs.v.md` parser, monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest & `Cargo.toml`/`Cargo.lock` dependency auditor, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8/9 `#### Scenario:` / `#### Fuzz` / `#### Simulate` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.2` JSON emitter, and `ORACLE.md` MCP server. |
 | **`cargo-plimsoll`** | Cargo subcommand (`cargo plimsoll init \| setup \| guide \| check \| parse \| verify \| mcp`). |
 | **`examples/mini-redis`** | Minimal `#![no_std]` pure specs (`frame`, `connection` FSM, `store` quota & TTL) + thin TCP server adapter. |
 | **`examples/harbor`** | Full-stack 3-crate **Harbor Checkout** reference application where every crate uses Plimsoll: `#![no_std]` `harbor-core` (`## Interface`/`## Bindings` trait subtyping, payload `enum`s, `?`/`From`, `## Invariants`, 6-state FSM, `&[u8]`/`&str`, `#### Fuzz`), `harbor-service` (capability-trait-injected `#### Scenario:` & 40-seed `#### Simulate`), and `harbor-server` (crate `## Dependencies` audit, cross-crate Z3-proved HTTP router, and loopback HTTP/1.1 tests). |

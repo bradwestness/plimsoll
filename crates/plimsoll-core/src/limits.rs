@@ -40,7 +40,7 @@ pub fn can_tighten_pointer_width(parent_mode: u8, child_mode: u8) -> bool {
 }
 
 /// Returns `true` iff `child_mode` monotonically preserves or tightens `parent_mode`
-/// (`0 = unbounded`, `1 = checked`, `2 = bv`, `3 = bv32`, `4 = bv64`).
+/// (`0 = unbounded`, `1 = checked`, `2 = bv`).
 pub fn can_tighten_overflow_mode(parent_mode: u8, child_mode: u8) -> bool {
-    parent_mode <= 4 && child_mode <= 4 && (child_mode == parent_mode || parent_mode == 0)
+    parent_mode <= 2 && child_mode <= 2 && (child_mode == parent_mode || parent_mode == 0)
 }

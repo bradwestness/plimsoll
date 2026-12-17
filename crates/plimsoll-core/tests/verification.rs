@@ -20,6 +20,7 @@ fn run_pair(spec_md: &str, impl_rs: &str) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[spec_path], &opts).expect("verify")
 }
@@ -88,7 +89,7 @@ pub fn sat_sub(a: u32, b: u32) -> u32 {
 ";
     let report = run_pair(spec, imp);
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.functions_proved, 2);
+    assert_eq!(report.summary.proofs_proved, 2);
 }
 
 #[test]
@@ -232,7 +233,7 @@ fn catches_fsm_backdoor_transition_with_enum_decoded_witness() {
 ## Permissions
 - Only: `pure`
 
-## States
+## State Machine
 - Verify: `step`
 
 ```mermaid
@@ -266,8 +267,8 @@ pub fn step(s: State, e: Event) -> Option<State> {
         .witness
         .as_ref()
         .expect("decoded witness");
-    assert_eq!(witness.get("s").map(String::as_str), Some("Idle"));
-    assert_eq!(witness.get("e").map(String::as_str), Some("Stop"));
+    assert_eq!(witness.get_input_str("s").as_deref(), Some("Idle"));
+    assert_eq!(witness.get_input_str("e").as_deref(), Some("Stop"));
 }
 
 #[test]
@@ -297,7 +298,7 @@ fn mcp_oracle_lists_and_calls_tools() {
     let tools = list_resp["result"]["tools"]
         .as_array()
         .expect("tools array");
-    assert_eq!(tools.len(), 3);
+    assert_eq!(tools.len(), 4);
 
     let parse_resp = handle_rpc_request(&json!({
         "jsonrpc": "2.0",
@@ -469,7 +470,7 @@ pub fn is_safe_rel(path: &str) -> bool {
     assert!(!bad.passed);
     assert_eq!(bad.stage, "proof");
     let witness = bad.diagnostics[0].witness.as_ref().expect("string witness");
-    let path_val = witness.get("path").expect("path binding");
+    let path_val = witness.get_input_str("path").expect("path binding");
     assert!(
         path_val.contains(".."),
         "expected counterexample containing '..', got {path_val:?}"
@@ -1343,7 +1344,7 @@ pub fn reject_long_marker(s: &str) -> bool {
         .find_map(|d| d.witness.as_ref())
         .expect("expected counterexample witness");
     let s_val = witness
-        .get("s")
+        .get_input_str("s")
         .expect("expected parameter `s` in counterexample witness");
     assert!(
         s_val.contains("plimsoll_long_witness_marker_substring_0123456789"),

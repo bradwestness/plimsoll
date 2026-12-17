@@ -53,8 +53,8 @@ fn verify_json_fails_closed_with_report_when_plimsoll_z3_is_missing() {
     let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
     assert_eq!(
         parsed["schema_version"],
-        serde_json::json!("verifiedmark-report/0.1")
+        serde_json::json!("verifiedmark-report/0.2")
     );
     assert_eq!(parsed["passed"], serde_json::json!(false));
-    assert_eq!(parsed["stage"], serde_json::json!("proof"));
+    assert_eq!(parsed["stage"], serde_json::json!("tool"));
 }

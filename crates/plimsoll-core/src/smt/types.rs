@@ -1,4 +1,4 @@
-//! Rust host type model and SMT-LIB2 sort/bounds helpers (`verifiedmark-rust/0.1` §2).
+//! Rust host type model and SMT-LIB2 sort/bounds helpers (`verifiedmark-rust/0.2` §2).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -54,19 +54,13 @@ impl IntKind {
     pub fn smt_sort(self, overflow: OverflowMode) -> String {
         match overflow {
             OverflowMode::Bv => format!("(_ BitVec {})", self.bits),
-            OverflowMode::Bv32 => "(_ BitVec 32)".to_string(),
-            OverflowMode::Bv64 => "(_ BitVec 64)".to_string(),
             OverflowMode::Checked | OverflowMode::Unbounded => "Int".to_string(),
         }
     }
 
     /// Returns the effective bit-vector width when in BV mode.
-    pub fn bv_width(self, overflow: OverflowMode) -> u32 {
-        match overflow {
-            OverflowMode::Bv32 => 32,
-            OverflowMode::Bv64 => 64,
-            _ => self.bits,
-        }
+    pub fn bv_width(self, _overflow: OverflowMode) -> u32 {
+        self.bits
     }
 
     /// Returns an SMT-LIB2 range assertion `(and (>= var min) (<= var max))` for `Int` mode.
@@ -100,61 +94,28 @@ impl IntKind {
 
 /// Returns `true` when `mode` uses SMT-LIB2 fixed-width bit-vectors.
 pub fn is_bv_mode(mode: OverflowMode) -> bool {
-    matches!(
-        mode,
-        OverflowMode::Bv | OverflowMode::Bv32 | OverflowMode::Bv64
-    )
+    mode == OverflowMode::Bv
 }
 
-/// Infers integer kind from a Rust literal suffix or expected type hint.
-pub fn infer_int_kind(suffix: &str, expected: Option<&RustType>) -> IntKind {
+/// Infers integer kind from a Rust literal suffix or expected type hint,
+/// using `ptr_bits` (`32` or `64`) for `isize` and `usize` suffixes.
+pub fn infer_int_kind(suffix: &str, expected: Option<&RustType>, ptr_bits: u32) -> IntKind {
     match suffix {
-        "i8" => IntKind {
-            signed: true,
-            bits: 8,
-        },
-        "i16" => IntKind {
-            signed: true,
-            bits: 16,
-        },
-        "i32" => IntKind {
-            signed: true,
-            bits: 32,
-        },
-        "i64" | "isize" => IntKind {
-            signed: true,
-            bits: 64,
-        },
-        "i128" => IntKind {
-            signed: true,
-            bits: 128,
-        },
-        "u8" => IntKind {
-            signed: false,
-            bits: 8,
-        },
-        "u16" => IntKind {
-            signed: false,
-            bits: 16,
-        },
-        "u32" => IntKind {
-            signed: false,
-            bits: 32,
-        },
-        "u64" | "usize" => IntKind {
-            signed: false,
-            bits: 64,
-        },
-        "u128" => IntKind {
-            signed: false,
-            bits: 128,
-        },
+        "i8" => int_kind(true, 8),
+        "i16" => int_kind(true, 16),
+        "i32" => int_kind(true, 32),
+        "i64" => int_kind(true, 64),
+        "isize" => int_kind(true, ptr_bits),
+        "i128" => int_kind(true, 128),
+        "u8" => int_kind(false, 8),
+        "u16" => int_kind(false, 16),
+        "u32" => int_kind(false, 32),
+        "u64" => int_kind(false, 64),
+        "usize" => int_kind(false, ptr_bits),
+        "u128" => int_kind(false, 128),
         _ => match expected {
             Some(RustType::Int(k)) => *k,
-            _ => IntKind {
-                signed: true,
-                bits: 64,
-            },
+            _ => int_kind(true, 64),
         },
     }
 }
@@ -437,14 +398,18 @@ impl RustType {
     }
 }
 
+const fn int_kind(signed: bool, bits: u32) -> IntKind {
+    IntKind { signed, bits }
+}
+
 const fn int_ty(signed: bool, bits: u32) -> RustType {
-    RustType::Int(IntKind { signed, bits })
+    RustType::Int(int_kind(signed, bits))
 }
 
 fn parse_primitive_type(compact: &str, ptr_bits: u32) -> Option<RustType> {
     match compact {
         "bool" => Some(RustType::Bool),
-        "str" | "String" | "string" | "text" => Some(RustType::Str),
+        "str" | "String" | "string" => Some(RustType::Str),
         "[u8]" | "Vec<u8>" | "bytes" => Some(RustType::Bytes),
         "()" | "unit" => Some(RustType::Unit),
         "i8" => Some(int_ty(true, 8)),

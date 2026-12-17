@@ -5,7 +5,9 @@ pub(crate) mod bindings_resolve;
 pub mod compose;
 pub mod crate_audit;
 pub mod deps_audit;
+pub mod imports;
 pub mod toml_mini;
+mod toml_parser;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,6 +105,26 @@ pub fn resolve_crate_edition(crate_dir: &Path) -> String {
         return ed;
     }
     "2024".to_string()
+}
+
+/// Locates the enclosing Cargo workspace root or `.git` root walking upward from `start_dir`.
+pub fn find_workspace_root(start_dir: &Path) -> Option<PathBuf> {
+    let mut cur = Some(start_dir);
+    let mut git_root = None;
+    while let Some(dir) = cur {
+        let cargo = dir.join("Cargo.toml");
+        if cargo.is_file()
+            && let Ok(text) = std::fs::read_to_string(&cargo)
+            && text.contains("[workspace")
+        {
+            return Some(dir.to_path_buf());
+        }
+        if git_root.is_none() && dir.join(".git").exists() {
+            git_root = Some(dir.to_path_buf());
+        }
+        cur = dir.parent();
+    }
+    git_root
 }
 
 fn find_workspace_manifest(crate_dir: &Path) -> Option<(PathBuf, toml_mini::CargoManifestInfo)> {

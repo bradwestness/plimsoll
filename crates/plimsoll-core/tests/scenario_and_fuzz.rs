@@ -17,6 +17,7 @@ fn run_pair(spec_md: &str, impl_rs: &str) -> VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[spec_path], &opts).expect("verify")
 }
@@ -103,7 +104,7 @@ pub fn pay_order(host: &mut SimHost, order_id: &str) -> String {
 
     let report = run_pair(spec, imp);
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.scenarios_passed, 2);
+    assert_eq!(report.scenarios_passed(), 2);
 }
 
 #[test]
@@ -157,7 +158,7 @@ pub fn check_token(host: &mut impl SessionHost, token: &str) -> String {
 
     let report = run_pair(spec, imp);
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.scenarios_passed, 1);
+    assert_eq!(report.scenarios_passed(), 1);
 }
 
 #[test]
@@ -204,7 +205,7 @@ pub fn sum_i64(nums: &[i64]) -> i64 {
 
     let report = run_pair(spec, imp);
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.fuzz_runs_passed, 85);
+    assert_eq!(report.summary.fuzz_runs, 85);
 }
 
 #[test]
@@ -231,8 +232,8 @@ fn fuzz_refutation_reports_deterministic_seed_and_witness() {
     let diag = &first.diagnostics[0];
     let witness = diag.witness.as_ref().expect("concrete witness");
     // Run index 1 (seed 2) always covers the upper endpoint `hi = 100`.
-    assert_eq!(witness.get("seed").map(String::as_str), Some("2"));
-    assert_eq!(witness.get("x").map(String::as_str), Some("100"));
+    assert_eq!(witness.seed, Some(2));
+    assert_eq!(witness.get_input_str("x").as_deref(), Some("100"));
     assert_eq!(first.diagnostics[0].witness, second.diagnostics[0].witness);
 }
 
@@ -256,13 +257,7 @@ fn fuzz_and_scenario_capture_panics_and_support_expect_failure() {
     assert_eq!(report.stage, "scenario");
     let d = &report.diagnostics[0];
     assert!(d.message.contains("kaboom"), "got: {}", d.message);
-    assert_eq!(
-        d.witness
-            .as_ref()
-            .and_then(|w| w.get("seed"))
-            .map(String::as_str),
-        Some("2")
-    );
+    assert_eq!(d.witness.as_ref().and_then(|w| w.seed), Some(2));
 
     let expect_fail_spec = r#"# test/scenario_expect_fail
 
@@ -402,7 +397,7 @@ pub fn run_trial(host: &mut impl SimTrialHost, rounds: u32) -> u32 {
 
     let report = run_pair(spec, imp);
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.simulate_seeds_passed, 25);
+    assert_eq!(report.summary.simulations_run, 25);
 }
 
 #[test]
@@ -429,13 +424,11 @@ pub fn draw_mod(host: &mut SimHost) -> u64 {
     let fail = run_pair(seed_fail_spec, seed_fail_imp);
     assert!(!fail.passed);
     assert_eq!(fail.stage, "simulate");
-    let failing_seed = fail.diagnostics[0]
+    let seed_num: u64 = fail.diagnostics[0]
         .witness
         .as_ref()
-        .and_then(|w| w.get("seed"))
-        .cloned()
+        .and_then(|w| w.seed)
         .expect("failing seed witness");
-    let seed_num: u64 = failing_seed.parse().expect("numeric seed");
     assert!(
         (10..60).contains(&seed_num),
         "seed out of range: {seed_num}"
@@ -473,12 +466,8 @@ pub fn nondet_counter() -> u64 {
         nondet.diagnostics
     );
     assert_eq!(
-        nondet.diagnostics[0]
-            .witness
-            .as_ref()
-            .and_then(|w| w.get("seed"))
-            .map(String::as_str),
-        Some("7")
+        nondet.diagnostics[0].witness.as_ref().and_then(|w| w.seed),
+        Some(7)
     );
 
     // 3. `## Expect Failure` matches `stage = "simulate"`.

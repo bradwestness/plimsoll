@@ -270,7 +270,7 @@ pub(crate) fn discharge_obligations(
                     .with_spec(spec_path)
                     .with_target(&spec_fn.name)
                     .with_line(spec_fn.line)
-                    .with_witness(witness),
+                    .with_witness(crate::spec::Witness::from_string_map("smt", witness)),
                 );
             }
             Z3Verdict::Unknown(reason) => {

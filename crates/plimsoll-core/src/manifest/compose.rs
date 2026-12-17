@@ -159,20 +159,19 @@ pub fn compose_with_ancestors(
     Ok((effective, diags))
 }
 
-/// Expands a capability token (handling Core §4.2 aliases and `console` -> `alloc` + `io`).
+/// Canonicalizes a VerifiedMark Core `v0.2` §4.2 or Rust Profile `v0.2` §4.1 capability token.
 pub fn canonicalize_capability(raw: &str) -> Vec<&'static str> {
     match raw.trim().to_ascii_lowercase().as_str() {
-        "pure" | "none" => vec!["pure"],
-        "alloc" | "memory" => vec!["alloc"],
-        "io" | "i/o" => vec!["io"],
-        "console" => vec!["alloc", "io"],
-        "clock" | "time" => vec!["clock"],
-        "rng" | "random" => vec!["rng"],
+        "pure" => vec!["pure"],
+        "alloc" => vec!["alloc"],
+        "io" => vec!["io"],
+        "clock" => vec!["clock"],
+        "rng" => vec!["rng"],
         "async" => vec!["async"],
-        "fs" | "filesystem" => vec!["fs"],
+        "fs" => vec!["fs"],
         "http" => vec!["http"],
-        "db" | "database" => vec!["db"],
-        "net" | "network" | "sockets" => vec!["net"],
+        "db" => vec!["db"],
+        "net" => vec!["net"],
         "unsafe" => vec!["unsafe"],
         "env" => vec!["env"],
         "process" => vec!["process"],
@@ -315,8 +314,6 @@ pub(crate) fn overflow_code(mode: OverflowMode) -> u8 {
         OverflowMode::Unbounded => 0,
         OverflowMode::Checked => 1,
         OverflowMode::Bv => 2,
-        OverflowMode::Bv32 => 3,
-        OverflowMode::Bv64 => 4,
     }
 }
 

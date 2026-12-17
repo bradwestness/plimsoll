@@ -1,4 +1,4 @@
-//! Static Rust capability confinement analyzer (`verifiedmark-rust/0.1` §4).
+//! Static Rust capability confinement analyzer (`verifiedmark-rust/0.2` §4).
 //!
 //! Walks the full `syn::File` AST—including `*.g.rs` implementations—ignoring `#[allow(...)]`
 //! attributes so agent-owned code can never bypass `## Permissions` rules.

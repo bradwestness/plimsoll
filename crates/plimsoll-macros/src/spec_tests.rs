@@ -250,12 +250,12 @@ fn build_table_tests(
 fn resolve_cell(cell: &str, constants: &BTreeMap<String, String>) -> String {
     let trimmed = cell.trim().trim_matches('`').trim();
     if let Some(val) = constants.get(trimmed) {
-        return val.clone();
+        return crate::literals::translate_cell_literals(val);
     }
     if trimmed == "unit" {
         return "()".to_string();
     }
-    trimmed.to_string()
+    crate::literals::translate_cell_literals(trimmed)
 }
 
 fn extract_constants_and_tables(content: &str) -> (BTreeMap<String, String>, Vec<ParsedTable>) {

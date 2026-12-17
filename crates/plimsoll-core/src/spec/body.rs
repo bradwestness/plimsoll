@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 
+use crate::runner::literals::expr_mentions_ident;
 use crate::spec::model::{
-    SpecCase, SpecExampleTable, SpecFunction, SpecScenario, SpecScenarioStep,
+    SpecCase, SpecContract, SpecContractKind, SpecExampleTable, SpecFunction, SpecScenario,
+    SpecScenarioStep, SpecSequence, SpecStateMachine,
 };
 use crate::spec::syntax::{
-    is_table_separator, parse_contract_bullet, parse_fuzz_heading, parse_simulate_heading,
-    split_table_row, unwrap_backticks,
+    is_table_separator, parse_fuzz_heading, parse_simulate_heading, split_table_row,
+    unwrap_backticks,
 };
 
 /// Mutable parser state while inside an H3 function signature block.
@@ -124,7 +126,7 @@ impl BodyState {
                 if let Some(body) = stripped.strip_prefix("- ").map(str::trim) {
                     if body.starts_with("Fault ") {
                         return Some(
-                            "'- Fault' directive is not supported by verifiedmark-rust/0.1"
+                            "'- Fault' directive is not supported by verifiedmark-rust/0.2"
                                 .to_string(),
                         );
                     }
@@ -159,8 +161,10 @@ impl BodyState {
             "simulate" => Self::parse_simulate_line(func, stripped),
             _ if stripped.starts_with('|') => self.parse_table_line(func, stripped),
             _ if stripped.starts_with("- ") => {
-                if let Some(contract) = parse_contract_bullet(stripped[2..].trim(), line_no) {
-                    func.contracts.push(contract);
+                match parse_contract_bullet(stripped[2..].trim(), line_no) {
+                    Ok(Some(contract)) => func.contracts.push(contract),
+                    Ok(None) => {}
+                    Err(msg) => return Some(msg),
                 }
                 None
             }
@@ -195,7 +199,7 @@ impl BodyState {
         }
         if body.starts_with("Fault ") {
             return Some(
-                "'- Fault' directive is not supported by verifiedmark-rust/0.1".to_string(),
+                "'- Fault' directive is not supported by verifiedmark-rust/0.2".to_string(),
             );
         }
         let Some(prop) = unwrap_backticks(body) else {
@@ -236,4 +240,175 @@ impl BodyState {
         }
         None
     }
+
+    /// Result of closing a fenced code block inside a specification.
+    pub fn close_fence(
+        &mut self,
+        section: &str,
+        info: &str,
+        content: &str,
+        last_fn: Option<&mut SpecFunction>,
+        seq_label: &str,
+        seq_seed: Option<u64>,
+    ) -> FenceOutcome {
+        let lang = info
+            .split_whitespace()
+            .next()
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        if self.cur_sub == "case"
+            && let Some(key) = self.pending_case_key.take()
+            && let Some(case) = last_fn.and_then(|f| f.cases.last_mut())
+        {
+            case.bindings.insert(key, content.to_string());
+            return FenceOutcome::None;
+        }
+        if lang != "mermaid" {
+            return FenceOutcome::None;
+        }
+        if self.cur_sub == "fsm" || section == "state machine" {
+            let target = if self.cur_sub == "fsm" {
+                None
+            } else {
+                self.fsm_meta.get("verify").cloned()
+            };
+            let sm = SpecStateMachine {
+                mermaid: content.to_string(),
+                target_method: target,
+                terminal_check: self.fsm_meta.get("terminal_check").cloned(),
+                accepted_variant: self.fsm_meta.get("accepted").cloned(),
+                rejected_variant: self.fsm_meta.get("rejected").cloned(),
+            };
+            let bind_fn = self.cur_sub == "fsm";
+            self.fsm_meta.clear();
+            if bind_fn {
+                self.cur_sub.clear();
+            }
+            FenceOutcome::StateMachine(sm, bind_fn)
+        } else if section == "sequence" || section.starts_with("sequence:") {
+            FenceOutcome::Sequence(SpecSequence {
+                label: seq_label.to_string(),
+                mermaid: content.to_string(),
+                seed: seq_seed,
+            })
+        } else if section == "topology" {
+            FenceOutcome::Topology(content.to_string())
+        } else {
+            FenceOutcome::None
+        }
+    }
+
+    /// Validates that every `#### Fuzz` and `#### Simulate` block across `functions` has at least one property.
+    pub fn validate_functions(functions: &[SpecFunction]) -> Vec<(&'static str, usize, String)> {
+        let mut errs = Vec::new();
+        for f in functions {
+            for fz in &f.fuzz {
+                if fz.properties.is_empty() {
+                    errs.push((
+                        "Fuzz block must contain at least one property bullet",
+                        f.line,
+                        f.name.clone(),
+                    ));
+                }
+            }
+            for sim in &f.simulate {
+                if sim.properties.is_empty() {
+                    errs.push((
+                        "Simulate block must contain at least one property bullet",
+                        f.line,
+                        f.name.clone(),
+                    ));
+                }
+            }
+        }
+        errs
+    }
+}
+
+/// Outcome returned when a fenced code block finishes inside [`BodyState::close_fence`].
+pub enum FenceOutcome {
+    /// Block was consumed in place (e.g. `#### Case`) or ignored.
+    None,
+    /// Parsed a Mermaid `stateDiagram-v2` (bool = bind to enclosing function).
+    StateMachine(SpecStateMachine, bool),
+    /// Parsed a Mermaid `sequenceDiagram`.
+    Sequence(SpecSequence),
+    /// Parsed a Mermaid `## Topology` flowchart.
+    Topology(String),
+}
+
+/// Parses a BDD contract bullet (`Given`, `Returns`, `When ..., returns ...`) or skips `- Param`.
+pub fn parse_contract_bullet(body: &str, line: usize) -> Result<Option<SpecContract>, String> {
+    if body == "Param" || body.starts_with("Param ") {
+        return Ok(None);
+    }
+    if let Some(rest) = body.strip_prefix("Given ") {
+        let expr = unwrap_backticks(rest)
+            .ok_or_else(|| format!("malformed '- Given' bullet: '- {body}'"))?;
+        if expr_mentions_ident(expr, "result") {
+            return Err("reserved identifier 'result' is out of scope in '- Given'".to_string());
+        }
+        return Ok(Some(SpecContract {
+            kind: SpecContractKind::Given,
+            condition: None,
+            expression: expr.to_string(),
+            line,
+        }));
+    }
+    if let Some(rest) = body.strip_prefix("Returns ") {
+        let expr = unwrap_backticks(rest)
+            .ok_or_else(|| format!("malformed '- Returns' bullet: '- {body}'"))?;
+        return Ok(Some(SpecContract {
+            kind: SpecContractKind::Returns,
+            condition: None,
+            expression: expr.to_string(),
+            line,
+        }));
+    }
+    if body == "Then" || body.starts_with("Then ") {
+        return Err(
+            "'- Then' contract shorthand was removed in VerifiedMark v0.2; use '- Returns'"
+                .to_string(),
+        );
+    }
+    if let Some(rest) = body.strip_prefix("When ") {
+        let after_tick = rest
+            .trim_start()
+            .strip_prefix('`')
+            .ok_or_else(|| format!("malformed '- When' bullet (expected backticks): '- {body}'"))?;
+        let end_cond = after_tick
+            .find('`')
+            .ok_or_else(|| format!("unterminated condition backtick in '- {body}'"))?;
+        let cond = &after_tick[..end_cond];
+        let tail = after_tick[end_cond + 1..].trim();
+        let after_comma = tail.strip_prefix(',').map(str::trim).ok_or_else(|| {
+            format!("malformed '- When' bullet (expected ', returns `...`'): '- {body}'")
+        })?;
+        if after_comma.starts_with("then ") {
+            return Err(
+                "', then' alias on '- When' was removed in VerifiedMark v0.2; use ', returns'"
+                    .to_string(),
+            );
+        }
+        let post_raw = after_comma.strip_prefix("returns ").ok_or_else(|| {
+            format!("malformed '- When' bullet (expected ', returns `...`'): '- {body}'")
+        })?;
+        let post = unwrap_backticks(post_raw).ok_or_else(|| {
+            format!("malformed '- When' postcondition (expected backticks): '- {body}'")
+        })?;
+        if expr_mentions_ident(cond, "result") {
+            return Err(
+                "reserved identifier 'result' is out of scope in '- When' condition".to_string(),
+            );
+        }
+        return Ok(Some(SpecContract {
+            kind: SpecContractKind::WhenReturns,
+            condition: Some(cond.to_string()),
+            expression: post.to_string(),
+            line,
+        }));
+    }
+    Err(format!(
+        "unrecognized contract bullet '- {body}'; expected '- Given', '- When', '- Returns', or '- Param'"
+    ))
 }

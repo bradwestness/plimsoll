@@ -63,7 +63,7 @@ impl ContractScope<'_, '_> {
                 expr: if *b { "true" } else { "false" }.to_string(),
             }),
             ContractExpr::Int(v) => {
-                let kind = infer_int_kind("", expected);
+                let kind = infer_int_kind("", expected, self.ctx.ptr_bits);
                 if is_bv_mode(self.ctx.overflow) {
                     validate_int_literal(kind, *v)?;
                 }
@@ -135,7 +135,7 @@ impl ContractScope<'_, '_> {
         if op == UnaryOp::Neg
             && let ContractExpr::Int(v) = expr
         {
-            let kind = infer_int_kind("", expected);
+            let kind = infer_int_kind("", expected, self.ctx.ptr_bits);
             let neg = v
                 .checked_neg()
                 .ok_or_else(|| format!("integer literal -{v} overflows i128"))?;
@@ -275,7 +275,7 @@ impl ContractScope<'_, '_> {
             return Ok(v.clone());
         }
         if let Some(&cval) = self.ctx.constants.get(name) {
-            let kind = infer_int_kind("", expected);
+            let kind = infer_int_kind("", expected, self.ctx.ptr_bits);
             return Ok(SmtVal::Scalar {
                 ty: RustType::Int(kind),
                 expr: kind.smt_literal(cval, self.ctx.overflow),

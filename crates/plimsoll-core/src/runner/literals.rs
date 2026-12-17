@@ -274,9 +274,17 @@ pub fn expr_mentions_ident(raw: &str, ident: &str) -> bool {
     let mut i = 0usize;
     while i < bytes.len() {
         let ch = bytes[i];
+        let rest = &raw[i..];
+        if (rest.starts_with("b\"") || rest.starts_with("b'"))
+            && !prev_is_ident_char(raw, i)
+            && let Ok((_, _, after)) = parse_quoted_literal(rest)
+        {
+            i = raw.len() - after.len();
+            continue;
+        }
         if ch == b'"' || ch == b'\'' {
-            if let Ok((_, _, rest)) = parse_quoted_literal(&raw[i..]) {
-                i = raw.len() - rest.len();
+            if let Ok((_, _, after)) = parse_quoted_literal(rest) {
+                i = raw.len() - after.len();
                 continue;
             }
             i += 1;
@@ -297,7 +305,7 @@ pub fn expr_mentions_ident(raw: &str, ident: &str) -> bool {
             }
             continue;
         }
-        i += 1;
+        i += rest.chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -314,11 +322,19 @@ fn rewrite_core_tokens(raw: &str) -> Result<String, String> {
             i = next_i;
             continue;
         }
-        if rest.starts_with("&&") || rest.starts_with("||") {
-            close_nots_at_depth(&mut out, &mut pending_not_depths, depth);
-            out.push_str(&rest[..2]);
-            i += 2;
-            continue;
+        if rest.starts_with("&&") {
+            return Err("operator '&&' was removed in VerifiedMark v0.2; use 'and'".to_string());
+        }
+        if rest.starts_with("||") {
+            return Err("operator '||' was removed in VerifiedMark v0.2; use 'or'".to_string());
+        }
+        if rest.starts_with("=>") {
+            return Err(
+                "operator '=>' was removed in VerifiedMark v0.2; use 'implies'".to_string(),
+            );
+        }
+        if bytes[i] == b'!' && !rest.starts_with("!=") {
+            return Err("operator '!' was removed in VerifiedMark v0.2; use 'not'".to_string());
         }
         if bytes[i].is_ascii_alphabetic() || bytes[i] == b'_' {
             let start = i;
@@ -397,6 +413,17 @@ fn rewrite_ident_token(
             pending_not_depths.push(depth);
         }
         "len" if !is_member && followed_by_paren => out.push_str("__plimsoll_len"),
+        "is_empty" if !is_member && followed_by_paren => out.push_str("__plimsoll_is_empty"),
+        "is_ascii" if !is_member && followed_by_paren => out.push_str("__plimsoll_is_ascii"),
+        "is_ascii_printable" if !is_member && followed_by_paren => {
+            out.push_str("__plimsoll_is_ascii_printable");
+        }
+        "is_ascii_alphanumeric" if !is_member && followed_by_paren => {
+            out.push_str("__plimsoll_is_ascii_alphanumeric");
+        }
+        "has_control_chars" if !is_member && followed_by_paren => {
+            out.push_str("__plimsoll_has_control_chars");
+        }
         "starts_with" if !is_member && followed_by_paren => out.push_str("__plimsoll_starts_with"),
         "ends_with" if !is_member && followed_by_paren => out.push_str("__plimsoll_ends_with"),
         "contains" if !is_member && followed_by_paren => out.push_str("__plimsoll_contains"),

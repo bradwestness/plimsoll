@@ -14,6 +14,7 @@ fn verify_dir(dir: &Path) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[dir.to_path_buf()], &opts).expect("verify")
 }
@@ -39,7 +40,7 @@ fn enforces_monotonic_permission_inheritance_and_narrowing() {
     );
     write(
         &dir.path().join("src/sub/_mod.rs.v.md"),
-        "# demo/sub\n\n## Permissions\n- Only: `time`\n",
+        "# demo/sub\n\n## Permissions\n- Only: `clock`\n",
     );
     write(
         &dir.path().join("src/sub/leaf.rs.v.md"),
@@ -50,7 +51,7 @@ fn enforces_monotonic_permission_inheritance_and_narrowing() {
         "pub fn inc(x: u32) -> Option<u32> { x.checked_add(1) }\n",
     );
 
-    // Narrowing `clock, db` -> `time` (alias for `clock`) -> omitted leaf inherits `clock` and passes.
+    // Narrowing `clock, db` -> `clock` -> omitted leaf inherits `clock` and passes.
     let ok = verify_dir(dir.path());
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
 

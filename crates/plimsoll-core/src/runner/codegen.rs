@@ -15,16 +15,17 @@ pub fn generate_harness(
     scenarios: &[ParsedScenario],
     fuzz_blocks: &[ParsedFuzz],
     host_traits: &[LocalHostTrait],
+    seed_override: Option<u64>,
 ) -> String {
     let mut out = String::with_capacity(8192);
     out.push_str(HARNESS_PRELUDE);
     emit_host_trait_bridges(&mut out, host_traits);
 
     for (idx, sc) in scenarios.iter().enumerate() {
-        emit_scenario_fn(&mut out, idx, sc);
+        emit_scenario_fn(&mut out, idx, sc, seed_override);
     }
     for (idx, fz) in fuzz_blocks.iter().enumerate() {
-        emit_fuzz_fn(&mut out, idx, fz);
+        emit_fuzz_fn(&mut out, idx, fz, seed_override);
     }
 
     out.push_str("fn main() {\n");
@@ -38,12 +39,14 @@ pub fn generate_harness(
     out
 }
 
-fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario) {
+fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario, seed_override: Option<u64>) {
     let target_lit = emit_str_expr(&sc.owner_fn);
     let label_lit = emit_str_expr(&sc.label);
+    let init_seed = seed_override.unwrap_or(1);
     let _ = writeln!(out, "fn __run_scenario_{idx}() {{");
+    let _ = writeln!(out, "    let mut __scenario_seed: u64 = {init_seed}u64;");
     out.push_str("    let outcome: Result<(), String> = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {\n");
-    out.push_str("        let mut __host = plimsoll::sim::SimHost::new(1);\n");
+    out.push_str("        let mut __host = plimsoll::sim::SimHost::new(__scenario_seed);\n");
     out.push_str("        let mut __stdout_mark: usize = 0;\n");
 
     let mut call_counter = 0usize;
@@ -71,7 +74,7 @@ fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario) {
     );
     let _ = writeln!(
         out,
-        "        Err(err) => __emit_result(\"scenario\", {target_lit}, {label_lit}, {}, false, 1, Some(&err), &[]),",
+        "        Err(err) => {{ let __w = vec![(\"seed\".to_string(), __scenario_seed.to_string())]; __emit_result(\"scenario\", {target_lit}, {label_lit}, {}, false, 1, Some(&err), &__w); }}",
         sc.line
     );
     out.push_str("    }\n}\n");
@@ -290,13 +293,17 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
     }
 }
 
-fn emit_fuzz_fn(out: &mut String, idx: usize, fz: &ParsedFuzz) {
+fn emit_fuzz_fn(out: &mut String, idx: usize, fz: &ParsedFuzz, seed_override: Option<u64>) {
     let target_lit = emit_str_expr(&fz.owner_fn);
     let label_lit = emit_str_expr(&format!("fuzz#{}", fz.block_index + 1));
+    let seed_base = seed_override.unwrap_or(1);
     let _ = writeln!(out, "fn __run_fuzz_{idx}() {{");
     let _ = writeln!(out, "    let __plimsoll_total_runs: u32 = {};", fz.runs);
     out.push_str("    for __run_idx in 0..__plimsoll_total_runs {\n");
-    out.push_str("        let __seed: u64 = u64::from(__run_idx) + 1;\n");
+    let _ = writeln!(
+        out,
+        "        let __seed: u64 = {seed_base}u64.wrapping_add(u64::from(__run_idx));"
+    );
 
     let mut witness_pairs = Vec::new();
     for (var_idx, (var_name, generator)) in fz.generators.iter().enumerate() {

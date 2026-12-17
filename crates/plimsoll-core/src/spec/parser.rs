@@ -1,18 +1,19 @@
-//! State-machine parser for VerifiedMark Core `v0.1` + Rust Profile (`verifiedmark-rust/0.1`).
+//! State-machine parser for VerifiedMark Core `v0.2` + Rust Profile (`verifiedmark-rust/0.2`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use crate::spec::body::BodyState;
+use crate::spec::body::{BodyState, FenceOutcome};
 use crate::spec::directives::{
-    LimitsState, PermissionState, parse_limits_line, parse_permissions_line,
+    LimitsState, PermissionState, parse_expect_failure_line, parse_implements_bullet,
+    parse_import_bullet, parse_limits_line, parse_permissions_line,
 };
 use crate::spec::model::{
     Diagnostic, DocumentKind, Severity, SpecBinding, SpecConstant, SpecDocument, SpecExpectFailure,
-    SpecFunction, SpecInvariant, SpecSequence, SpecStateMachine,
+    SpecFunction, SpecImplements, SpecImport, SpecInvariant, SpecSequence, SpecStateMachine,
 };
 use crate::spec::syntax::{
     detect_fence_open, find_unsafe_at_file_refs, parse_binding_bullet, parse_constant_bullet,
-    parse_function_signature, parse_invariant_bullet, unwrap_backticks,
+    parse_function_signature, parse_invariant_bullet,
 };
 
 const ALLOWED_H2: &[&str] = &[
@@ -20,13 +21,14 @@ const ALLOWED_H2: &[&str] = &[
     "constants",
     "invariants",
     "limits",
+    "implements",
+    "imports",
     "bindings",
     "behavior",
     "interface",
     "tests",
     "expect failure",
     "state machine",
-    "states",
     "topology",
     "dependencies",
 ];
@@ -78,7 +80,11 @@ struct SpecParser {
     constants: Vec<SpecConstant>,
     seen_constants: BTreeSet<String>,
     invariants: Vec<SpecInvariant>,
+    implements: Vec<SpecImplements>,
+    implements_line: Option<usize>,
+    imports: Vec<SpecImport>,
     bindings: Vec<SpecBinding>,
+    seen_bindings: BTreeSet<String>,
     functions: Vec<SpecFunction>,
     state_machines: Vec<SpecStateMachine>,
     sequences: Vec<SpecSequence>,
@@ -191,6 +197,8 @@ impl SpecParser {
             limits: self.limits.to_spec(),
             constants: self.constants.clone(),
             invariants: self.invariants.clone(),
+            implements: self.implements.clone(),
+            imports: self.imports.clone(),
             bindings: self.bindings.clone(),
             functions: self.functions.clone(),
             state_machines: self.state_machines.clone(),
@@ -210,47 +218,24 @@ impl SpecParser {
     }
 
     fn handle_fence_block(&mut self, info: &str, content: &str) {
-        let lang = info
-            .split_whitespace()
-            .next()
-            .unwrap_or("")
-            .to_ascii_lowercase();
-        if self.body.cur_sub == "case"
-            && let Some(key) = self.body.pending_case_key.take()
-            && let Some(case) = self.functions.last_mut().and_then(|f| f.cases.last_mut())
-        {
-            case.bindings.insert(key, content.to_string());
-            return;
-        }
-        if lang != "mermaid" {
-            return;
-        }
-        if self.body.cur_sub == "fsm" || matches!(self.section.as_str(), "state machine" | "states")
-        {
-            let target = if self.body.cur_sub == "fsm" {
-                self.functions.last().map(|f| f.name.clone())
-            } else {
-                self.body.fsm_meta.get("verify").cloned()
-            };
-            self.state_machines.push(SpecStateMachine {
-                mermaid: content.to_string(),
-                target_method: target,
-                terminal_check: self.body.fsm_meta.get("terminal_check").cloned(),
-                accepted_variant: self.body.fsm_meta.get("accepted").cloned(),
-                rejected_variant: self.body.fsm_meta.get("rejected").cloned(),
-            });
-            self.body.fsm_meta.clear();
-            if self.body.cur_sub == "fsm" {
-                self.body.cur_sub.clear();
+        let last_name = self.functions.last().map(|f| f.name.clone());
+        match self.body.close_fence(
+            &self.section,
+            info,
+            content,
+            self.functions.last_mut(),
+            &self.cur_seq_label,
+            self.cur_seq_seed,
+        ) {
+            FenceOutcome::None => {}
+            FenceOutcome::StateMachine(mut sm, bind_fn) => {
+                if bind_fn {
+                    sm.target_method = last_name;
+                }
+                self.state_machines.push(sm);
             }
-        } else if self.section == "sequence" || self.section.starts_with("sequence:") {
-            self.sequences.push(SpecSequence {
-                label: self.cur_seq_label.clone(),
-                mermaid: content.to_string(),
-                seed: self.cur_seq_seed,
-            });
-        } else if self.section == "topology" {
-            self.topology = Some(content.to_string());
+            FenceOutcome::Sequence(seq) => self.sequences.push(seq),
+            FenceOutcome::Topology(top) => self.topology = Some(top),
         }
     }
 
@@ -301,13 +286,16 @@ impl SpecParser {
     fn handle_h2(&mut self, heading: &str, line_no: usize) {
         self.body.reset();
         let low = heading.to_ascii_lowercase();
-        let is_multi = low == "sequence"
-            || low.starts_with("sequence:")
-            || matches!(low.as_str(), "state machine" | "states");
+        let is_multi = low == "sequence" || low.starts_with("sequence:") || low == "state machine";
         if !is_multi {
             if !ALLOWED_H2.contains(&low.as_str()) {
+                let hint = if low == "states" {
+                    " (removed in v0.2; use '## State Machine')"
+                } else {
+                    ""
+                };
                 self.err(
-                    format!("unknown H2 section '{heading}'"),
+                    format!("unknown H2 section '{heading}'{hint}"),
                     Some(line_no),
                     None,
                 );
@@ -320,6 +308,7 @@ impl SpecParser {
             }
         }
         match low.as_str() {
+            "implements" => self.implements_line = Some(line_no),
             "behavior" => {
                 self.doc_kinds_seen += 1;
                 self.doc_kind = Some(DocumentKind::Behavior);
@@ -405,28 +394,42 @@ impl SpecParser {
                     self.err(msg, Some(line_no), None);
                 }
             }
+            "implements" if stripped.starts_with("- ") => {
+                match parse_implements_bullet(stripped, line_no) {
+                    Ok(item) => self.implements.push(item),
+                    Err(msg) => self.err(msg, Some(line_no), None),
+                }
+            }
+            "imports" if stripped.starts_with("- ") => {
+                match parse_import_bullet(stripped, line_no) {
+                    Ok(item) => self.imports.push(item),
+                    Err(msg) => self.err(msg, Some(line_no), None),
+                }
+            }
             "bindings" if stripped.starts_with("- ") => {
                 match parse_binding_bullet(stripped, line_no) {
+                    Ok(b) if !self.seen_bindings.insert(b.interface.clone()) => self.err(
+                        format!(
+                            "duplicate '## Bindings' entry for interface '{}'",
+                            b.interface
+                        ),
+                        Some(line_no),
+                        Some(&b.interface),
+                    ),
                     Ok(b) => self.bindings.push(b),
                     Err(msg) => self.err(msg, Some(line_no), None),
                 }
             }
-            "bindings" => {}
             "expect failure" => {
-                if let Some((key, val)) =
-                    stripped.strip_prefix("- ").and_then(|s| s.split_once(':'))
-                {
-                    let clean = unwrap_backticks(val)
-                        .unwrap_or_else(|| val.trim())
-                        .to_string();
-                    match key.trim().to_ascii_lowercase().as_str() {
-                        "stage" => self.expect_stage = Some(clean),
-                        "contains" => self.expect_contains = Some(clean),
-                        _ => {}
-                    }
+                if let Err(msg) = parse_expect_failure_line(
+                    stripped,
+                    &mut self.expect_stage,
+                    &mut self.expect_contains,
+                ) {
+                    self.err(msg, Some(line_no), None);
                 }
             }
-            "state machine" | "states" => self.body.parse_fsm_directive(stripped),
+            "state machine" => self.body.parse_fsm_directive(stripped),
             "behavior" | "interface" | "tests" => {
                 if let Some(func) = self.functions.last_mut()
                     && let Some(msg) = self.body.parse_function_body_line(func, stripped, line_no)
@@ -463,35 +466,33 @@ impl SpecParser {
                 None,
             );
         }
-        if self.has_expect_section && self.expect_stage.is_none() {
+        let kind = self.doc_kind;
+        if self.implements_line.is_some() && kind != Some(DocumentKind::Behavior) {
             self.err(
-                "'## Expect Failure' must specify '- Stage: `<stage>`'",
+                "'## Implements' is only allowed on '## Behavior' documents",
+                self.implements_line,
+                None,
+            );
+        }
+        let bad_bind = !matches!(kind, None | Some(DocumentKind::Behavior));
+        if self.seen_h2.contains("bindings") && bad_bind {
+            let line = self.bindings.first().map(|b| b.line);
+            self.err("'## Bindings' not allowed on Interface/Tests", line, None);
+        }
+        let missing_expect = self.has_expect_section && self.expect_stage.is_none();
+        if missing_expect
+            && !self
+                .diagnostics
+                .iter()
+                .any(|d| d.message.contains("Expect Failure"))
+        {
+            self.err(
+                "'## Expect Failure' requires '- Stage: `<stage>`'",
                 None,
                 None,
             );
         }
-        let mut empty_blocks = Vec::new();
-        for f in &self.functions {
-            for fz in &f.fuzz {
-                if fz.properties.is_empty() {
-                    empty_blocks.push((
-                        "Fuzz block must contain at least one property bullet",
-                        f.line,
-                        f.name.clone(),
-                    ));
-                }
-            }
-            for sim in &f.simulate {
-                if sim.properties.is_empty() {
-                    empty_blocks.push((
-                        "Simulate block must contain at least one property bullet",
-                        f.line,
-                        f.name.clone(),
-                    ));
-                }
-            }
-        }
-        for (msg, line, name) in empty_blocks {
+        for (msg, line, name) in BodyState::validate_functions(&self.functions) {
             self.err(msg, Some(line), Some(&name));
         }
     }

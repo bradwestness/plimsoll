@@ -65,6 +65,7 @@ pub fn run_scenarios_and_fuzz(
     spec_display: &str,
     cache_dir: Option<&Path>,
     timeout_secs: u32,
+    seed_override: Option<u64>,
 ) -> ScenarioOutcome {
     let mut outcome = ScenarioOutcome::default();
     let host_traits = discover_host_traits(syn_file);
@@ -113,7 +114,8 @@ pub fn run_scenarios_and_fuzz(
             format!("fuzz#{}", fz.block_index + 1),
         ));
     }
-    let harness_src = generate_harness(&parsed_scenarios, &parsed_fuzz, &host_traits);
+    let harness_src =
+        generate_harness(&parsed_scenarios, &parsed_fuzz, &host_traits, seed_override);
     let has_no_std = file_has_no_std_attr(syn_file);
 
     let run = match compile_and_run_harness(
@@ -176,12 +178,13 @@ fn collect_harness_results(
             } else {
                 detail.to_string()
             };
+            let witness = crate::spec::Witness::from_string_map(&rec.kind, rec.witness.clone());
             outcome.diagnostics.push(
                 Diagnostic::error(stage, msg)
                     .with_spec(spec_display)
                     .with_target(&rec.target)
                     .with_line(rec.line)
-                    .with_witness(rec.witness.clone()),
+                    .with_witness(witness),
             );
         }
     }
@@ -232,6 +235,7 @@ pub fn run_simulate(
     spec_display: &str,
     cache_dir: Option<&Path>,
     timeout_secs: u32,
+    seed_override: Option<u64>,
 ) -> SimulateOutcome {
     let mut outcome = SimulateOutcome::default();
     let host_traits = discover_host_traits(syn_file);
@@ -254,6 +258,12 @@ pub fn run_simulate(
 
     if !outcome.diagnostics.is_empty() || parsed_sims.is_empty() {
         return outcome;
+    }
+
+    if let Some(override_seed) = seed_override {
+        for sim in &mut parsed_sims {
+            sim.seed_start = override_seed;
+        }
     }
 
     let expected: Vec<(&str, &str, String)> = parsed_sims

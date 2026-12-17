@@ -1,5 +1,5 @@
-//! `## Interface` & `## Bindings` Z3 behavioral subtyping verification orchestrator
-//! (`SPEC.md` §10, `verifiedmark-rust/0.1` §6).
+//! `## Interface`, `## Implements`, & `## Bindings` Z3 behavioral subtyping verification orchestrator
+//! (`SPEC.md` §10, `verifiedmark-rust/0.2` §6).
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -9,10 +9,11 @@ use crate::analyzer::exports::check_signature_parity;
 use crate::analyzer::{check_capabilities, collect_module};
 pub use crate::manifest::bindings_resolve::is_interface_bound_by_ancestors;
 use crate::manifest::bindings_resolve::{
-    build_overlay_spec, check_subtyping_policy, resolve_bound_method, resolve_spec_ref,
-    split_impl_target,
+    build_overlay_spec, check_subtyping_policy, confine_path, report_unbound_interfaces,
+    resolve_bound_method, resolve_spec_ref, resolve_workspace_canon, split_impl_target,
 };
 use crate::manifest::compose::compose_with_ancestors;
+use crate::manifest::imports::verify_imports_with_ceiling;
 use crate::pipeline::{VerifyOptions, companion_impl_path};
 use crate::smt::registry::VerifiedRegistry;
 use crate::smt::verify::verify_function_with_scope;
@@ -61,6 +62,71 @@ pub fn verify_bindings(
     Ok(outcome)
 }
 
+/// Verifies every many-to-many `## Implements` entry in a concrete `## Behavior` spec (`SPEC.md` §10.2).
+///
+/// Reuses the exact same behavioral subtyping relation as `## Bindings` without enforcing
+/// single-winner interface uniqueness.
+pub fn verify_implements(
+    owner_spec_path: &Path,
+    owner_spec: &SpecDocument,
+    impl_rs_path: &Path,
+    display: &str,
+    opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
+) -> Result<BindingsOutcome, PlimsollError> {
+    let mut outcome = BindingsOutcome::default();
+    if owner_spec.implements.is_empty() {
+        return Ok(outcome);
+    }
+    let impl_label_base = owner_spec_path
+        .file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(".rs.v.md"))
+        .unwrap_or(&owner_spec.name);
+
+    for item in &owner_spec.implements {
+        let synth_binding = SpecBinding {
+            interface: item.interface.clone(),
+            implementation: match &item.target {
+                Some(ty) => format!("{impl_label_base}::{ty}"),
+                None => impl_label_base.to_string(),
+            },
+            line: item.line,
+        };
+        let Some(iface_path) = resolve_spec_ref(owner_spec_path, &item.interface) else {
+            let msg = format!(
+                "'## Implements' interface '{}' could not be resolved to a '*.rs.v.md' spec",
+                item.interface
+            );
+            dep_err(&mut outcome, display, &item.interface, item.line, msg);
+            continue;
+        };
+        let Some(iface_spec) = load_composed_spec(
+            &iface_path,
+            DocumentKind::Interface,
+            &synth_binding,
+            display,
+            &mut outcome,
+        )?
+        else {
+            continue;
+        };
+        verify_loaded_pair(
+            &iface_spec,
+            owner_spec_path,
+            owner_spec,
+            impl_rs_path,
+            item.target.as_deref(),
+            &synth_binding,
+            display,
+            opts,
+            registry,
+            &mut outcome,
+        )?;
+    }
+    Ok(outcome)
+}
+
 fn verify_single_binding(
     owner_spec_path: &Path,
     binding: &SpecBinding,
@@ -75,27 +141,47 @@ fn verify_single_binding(
     else {
         return Ok(());
     };
+    verify_loaded_pair(
+        &iface_spec,
+        &impl_spec_path,
+        &impl_spec,
+        &impl_rs_path,
+        target_type.as_deref(),
+        binding,
+        display,
+        opts,
+        registry,
+        outcome,
+    )
+}
 
+#[allow(clippy::too_many_arguments)]
+fn verify_loaded_pair(
+    iface_spec: &SpecDocument,
+    impl_spec_path: &Path,
+    impl_spec: &SpecDocument,
+    impl_rs_path: &Path,
+    target_type: Option<&str>,
+    binding: &SpecBinding,
+    display: &str,
+    opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
+    outcome: &mut BindingsOutcome,
+) -> Result<(), PlimsollError> {
     if iface_spec.functions.is_empty() {
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "interface '{}' declares no functions under '## Interface'",
-                    binding.interface
-                ),
-            )
-            .with_spec(display)
-            .with_target(&binding.interface)
-            .with_line(binding.line),
+        let msg = format!(
+            "interface '{}' declares no functions under '## Interface'",
+            binding.interface
         );
+        dep_err(outcome, display, &binding.interface, binding.line, msg);
         return Ok(());
     }
 
     let mut sub_diags = Vec::new();
-    check_subtyping_policy(&iface_spec, &impl_spec, binding, display, &mut sub_diags);
+    let effective_perms =
+        check_subtyping_policy(iface_spec, impl_spec, binding, display, &mut sub_diags);
 
-    let rs_src = std::fs::read_to_string(&impl_rs_path)?;
+    let rs_src = std::fs::read_to_string(impl_rs_path)?;
     let syn_file = match syn::parse_file(&rs_src) {
         Ok(f) => f,
         Err(err) => {
@@ -115,8 +201,18 @@ fn verify_single_binding(
     };
 
     let impl_display = impl_spec_path.display().to_string();
-    sub_diags.extend(check_capabilities(&syn_file, &iface_spec, &impl_display));
-    sub_diags.extend(check_capabilities(&syn_file, &impl_spec, &impl_display));
+    sub_diags.extend(check_capabilities(&syn_file, iface_spec, &impl_display));
+    sub_diags.extend(check_capabilities(&syn_file, impl_spec, &impl_display));
+    if sub_diags.is_empty() && !impl_spec.imports.is_empty() {
+        sub_diags.extend(verify_imports_with_ceiling(
+            impl_spec_path,
+            impl_spec,
+            &effective_perms,
+            &impl_display,
+            opts,
+            registry,
+        )?);
+    }
     if !sub_diags.is_empty() {
         outcome.diagnostics.extend(sub_diags);
         return Ok(());
@@ -124,8 +220,10 @@ fn verify_single_binding(
 
     let impl_module = collect_module(&syn_file);
     let Some(overlay_spec) = build_overlay_spec(
-        &iface_spec,
-        &impl_spec,
+        iface_spec,
+        impl_spec,
+        &impl_module,
+        target_type,
         binding,
         display,
         &mut outcome.diagnostics,
@@ -133,7 +231,7 @@ fn verify_single_binding(
         return Ok(());
     };
 
-    let imported = match registry.build_imported_scope(&impl_spec_path, &syn_file, opts) {
+    let imported = match registry.build_imported_scope(impl_spec_path, &syn_file, opts) {
         Ok(scope) => scope,
         Err(msg) => {
             outcome.diagnostics.push(
@@ -145,14 +243,23 @@ fn verify_single_binding(
             return Ok(());
         }
     };
+    if !imported.unbound_interfaces.is_empty() {
+        report_unbound_interfaces(
+            &imported.unbound_interfaces,
+            binding,
+            display,
+            &mut outcome.diagnostics,
+        );
+        return Ok(());
+    }
     let merged_module = imported.merge_types_into(&impl_module);
 
     prove_interface_methods(
-        &iface_spec,
+        iface_spec,
         &overlay_spec,
         &merged_module,
         &imported,
-        target_type.as_deref(),
+        target_type,
         binding,
         display,
         opts,
@@ -229,6 +336,15 @@ fn prove_interface_methods(
 
 type LoadedBindingPair = (SpecDocument, PathBuf, SpecDocument, PathBuf, Option<String>);
 
+fn dep_err(out: &mut BindingsOutcome, spec: &str, target: &str, line: usize, msg: String) {
+    out.diagnostics.push(
+        Diagnostic::error("dependencies", msg)
+            .with_spec(spec)
+            .with_target(target)
+            .with_line(line),
+    );
+}
+
 fn resolve_and_load_binding_pair(
     owner_spec_path: &Path,
     binding: &SpecBinding,
@@ -237,34 +353,20 @@ fn resolve_and_load_binding_pair(
     outcome: &mut BindingsOutcome,
 ) -> Result<Option<LoadedBindingPair>, PlimsollError> {
     let Some(iface_path) = resolve_spec_ref(owner_spec_path, &binding.interface) else {
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "binding interface '{}' could not be resolved to a '*.rs.v.md' spec",
-                    binding.interface
-                ),
-            )
-            .with_spec(display)
-            .with_target(&binding.interface)
-            .with_line(binding.line),
+        let msg = format!(
+            "binding interface '{}' could not be resolved to a '*.rs.v.md' spec",
+            binding.interface
         );
+        dep_err(outcome, display, &binding.interface, binding.line, msg);
         return Ok(None);
     };
     let iface_canon = std::fs::canonicalize(&iface_path).unwrap_or_else(|_| iface_path.clone());
     if !seen_interfaces.insert(iface_canon) {
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "duplicate binding for interface '{}' in '{display}'",
-                    binding.interface
-                ),
-            )
-            .with_spec(display)
-            .with_target(&binding.interface)
-            .with_line(binding.line),
+        let msg = format!(
+            "duplicate binding for interface '{}' in '{display}'",
+            binding.interface
         );
+        dep_err(outcome, display, &binding.interface, binding.line, msg);
         return Ok(None);
     }
 
@@ -281,18 +383,11 @@ fn resolve_and_load_binding_pair(
 
     let (impl_ref, target_type) = split_impl_target(&binding.implementation);
     let Some(impl_spec_path) = resolve_spec_ref(owner_spec_path, impl_ref) else {
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "binding implementation '{}' could not be resolved to a '*.rs.v.md' spec",
-                    binding.implementation
-                ),
-            )
-            .with_spec(display)
-            .with_target(&binding.implementation)
-            .with_line(binding.line),
+        let msg = format!(
+            "binding implementation '{}' could not be resolved to a '*.rs.v.md' spec",
+            binding.implementation
         );
+        dep_err(outcome, display, &binding.implementation, binding.line, msg);
         return Ok(None);
     };
     let Some(impl_spec) = load_composed_spec(
@@ -306,19 +401,9 @@ fn resolve_and_load_binding_pair(
         return Ok(None);
     };
 
-    let Some(impl_rs_path) = companion_impl_path(&impl_spec_path).filter(|p| p.is_file()) else {
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "bound implementation '{}' is missing its companion '.rs' file",
-                    binding.implementation
-                ),
-            )
-            .with_spec(display)
-            .with_target(&binding.implementation)
-            .with_line(binding.line),
-        );
+    let Some(impl_rs_path) =
+        resolve_confined_companion_rs(&impl_spec_path, binding, display, outcome)
+    else {
         return Ok(None);
     };
 
@@ -329,6 +414,32 @@ fn resolve_and_load_binding_pair(
         impl_rs_path,
         target_type,
     )))
+}
+
+fn resolve_confined_companion_rs(
+    impl_spec_path: &Path,
+    binding: &SpecBinding,
+    display: &str,
+    outcome: &mut BindingsOutcome,
+) -> Option<PathBuf> {
+    let Some(impl_rs_raw) = companion_impl_path(impl_spec_path).filter(|p| p.is_file()) else {
+        let msg = format!(
+            "bound implementation '{}' is missing its companion '.rs' file",
+            binding.implementation
+        );
+        dep_err(outcome, display, &binding.implementation, binding.line, msg);
+        return None;
+    };
+    let allowed_root = resolve_workspace_canon(impl_spec_path)?;
+    if let Some(confined) = confine_path(&impl_rs_raw, &allowed_root) {
+        return Some(confined);
+    }
+    let msg = format!(
+        "bound implementation '{}' companion '.rs' file escapes workspace root (fail-closed)",
+        binding.implementation
+    );
+    dep_err(outcome, display, &binding.implementation, binding.line, msg);
+    None
 }
 
 fn load_composed_spec(
@@ -356,14 +467,13 @@ fn load_composed_spec(
             DocumentKind::Behavior => "right-hand binding target must be a '## Behavior' spec",
             _ => "unexpected binding target kind",
         };
-        outcome.diagnostics.push(
-            Diagnostic::error(
-                "dependencies",
-                format!("{role}, but '{display}' is {:?}", composed.document_kind),
-            )
-            .with_spec(owner_display)
-            .with_target(&binding.interface)
-            .with_line(binding.line),
+        let msg = format!("{role}, but '{display}' is {:?}", composed.document_kind);
+        dep_err(
+            outcome,
+            owner_display,
+            &binding.interface,
+            binding.line,
+            msg,
         );
         return Ok(None);
     }

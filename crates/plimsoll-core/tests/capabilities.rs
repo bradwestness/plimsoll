@@ -90,10 +90,11 @@ pub fn command_cost(cmd: Command) -> u32 {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     let report = verify_paths(&[spec_path], &opts).expect("verify");
     assert!(report.passed, "diags: {:?}", report.diagnostics);
-    assert_eq!(report.summary.functions_proved, 1);
+    assert_eq!(report.summary.proofs_proved, 1);
 }
 
 #[test]

@@ -20,6 +20,7 @@ fn run_pair(spec_md: &str, impl_rs: &str) -> plimsoll_core::spec::VerifyReport {
             ..Z3Config::default()
         },
         check_only: false,
+        ..VerifyOptions::default()
     };
     verify_paths(&[spec_path], &opts).expect("verify")
 }
@@ -82,7 +83,7 @@ pub fn normalize_event(ev: Event) -> u64 {
 ";
     let ok = run_pair(spec, imp);
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
-    assert_eq!(ok.summary.functions_proved, 2);
+    assert_eq!(ok.summary.proofs_proved, 2);
 }
 
 #[test]
@@ -269,7 +270,7 @@ pub fn add_options(a: Option<u64>, b: Option<u64>) -> Option<u64> {
 ";
     let ok = run_pair(spec, imp);
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
-    assert_eq!(ok.summary.functions_proved, 2);
+    assert_eq!(ok.summary.proofs_proved, 2);
 }
 
 #[test]
@@ -402,7 +403,7 @@ impl Account {
 ";
     let ok = run_pair(spec, imp);
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
-    assert_eq!(ok.summary.functions_proved, 2);
+    assert_eq!(ok.summary.proofs_proved, 2);
 
     // Violating `Budget` invariant in a struct update expression MUST be caught!
     let bad_spec = r"
@@ -483,7 +484,7 @@ pub fn has_crlf_byte(buf: &[u8]) -> bool {
 "#;
     let ok = run_pair(spec, imp);
     assert!(ok.passed, "diags: {:?}", ok.diagnostics);
-    assert_eq!(ok.summary.functions_proved, 3);
+    assert_eq!(ok.summary.proofs_proved, 3);
 
     // Unguarded `buf[0]` MUST fail panic-freedom bounds check!
     let oob_spec = r"

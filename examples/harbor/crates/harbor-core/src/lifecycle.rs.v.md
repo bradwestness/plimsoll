@@ -39,7 +39,7 @@ Returns `true` if and only if `state` is a terminal lifecycle state (`Fulfilled`
 | OrderState::Cancelled | true |
 | OrderState::Refunded | true |
 
-## States
+## State Machine
 - Verify: `transition`
 - Terminal check: `is_terminal`
 

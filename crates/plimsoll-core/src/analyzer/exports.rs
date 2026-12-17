@@ -189,9 +189,8 @@ fn normalize_type(raw: &str) -> String {
     let compact = compact.replace("plimsoll::sim::SimHost", "SimHost");
     match compact.as_str() {
         "int" => "i64".to_string(),
-        "float" => "f64".to_string(),
         "unit" => "()".to_string(),
-        "string" | "text" => "String".to_string(),
+        "string" => "String".to_string(),
         "bytes" => "&[u8]".to_string(),
         _ => compact,
     }
