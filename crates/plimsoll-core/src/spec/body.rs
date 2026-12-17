@@ -52,13 +52,17 @@ impl BodyState {
                 label: label.trim().to_string(),
                 steps: Vec::new(),
             });
-        } else if heading.starts_with("Fuzz ") || heading.starts_with("Fuzz(") {
+        } else if heading == "Fuzz" || heading.starts_with("Fuzz ") || heading.starts_with("Fuzz(")
+        {
             self.cur_sub = "fuzz".to_string();
             match parse_fuzz_heading(heading) {
                 Ok(fuzz) => func.fuzz.push(fuzz),
                 Err(msg) => return Some(msg),
             }
-        } else if heading.starts_with("Simulate ") || heading.starts_with("Simulate(") {
+        } else if heading == "Simulate"
+            || heading.starts_with("Simulate ")
+            || heading.starts_with("Simulate(")
+        {
             self.cur_sub = "simulate".to_string();
             match parse_simulate_heading(heading) {
                 Ok(sim) => func.simulate.push(sim),
@@ -118,6 +122,12 @@ impl BodyState {
             }
             "scenario" => {
                 if let Some(body) = stripped.strip_prefix("- ").map(str::trim) {
+                    if body.starts_with("Fault ") {
+                        return Some(
+                            "'- Fault' directive is not supported by verifiedmark-rust/0.1"
+                                .to_string(),
+                        );
+                    }
                     for (prefix, kind) in
                         [("Given ", "given"), ("When ", "when"), ("Then ", "then")]
                     {
@@ -143,14 +153,7 @@ impl BodyState {
                 }
                 None
             }
-            "simulate" => {
-                if let Some(prop) = stripped.strip_prefix("- ").and_then(unwrap_backticks)
-                    && let Some(sim) = func.simulate.last_mut()
-                {
-                    sim.properties.push(prop.to_string());
-                }
-                None
-            }
+            "simulate" => Self::parse_simulate_line(func, stripped),
             _ if stripped.starts_with('|') => self.parse_table_line(func, stripped),
             _ if stripped.starts_with("- ") => {
                 if let Some(contract) = parse_contract_bullet(stripped[2..].trim(), line_no) {
@@ -160,6 +163,43 @@ impl BodyState {
             }
             _ => None,
         }
+    }
+
+    fn parse_simulate_line(func: &mut SpecFunction, stripped: &str) -> Option<String> {
+        let body = stripped.strip_prefix("- ").map(str::trim)?;
+        let sim = func.simulate.last_mut()?;
+        if let Some(rest) = body.strip_prefix("Given ") {
+            if !sim.properties.is_empty() {
+                return Some(
+                    "Simulate '- Given' directives must appear before property bullets".to_string(),
+                );
+            }
+            let Some(expr) = unwrap_backticks(rest) else {
+                return Some("Simulate '- Given' directive must be backtick-delimited".to_string());
+            };
+            let trimmed = expr.trim();
+            if trimmed
+                .strip_prefix("seed")
+                .is_some_and(|after| after.trim_start().starts_with('='))
+            {
+                return Some(
+                    "Simulate '- Given' must not declare 'seed = ...'; seed range is controlled by the Simulate header"
+                        .to_string(),
+                );
+            }
+            sim.given.push(expr.to_string());
+            return None;
+        }
+        if body.starts_with("Fault ") {
+            return Some(
+                "'- Fault' directive is not supported by verifiedmark-rust/0.1".to_string(),
+            );
+        }
+        let Some(prop) = unwrap_backticks(body) else {
+            return Some("Simulate property bullet must be backtick-delimited".to_string());
+        };
+        sim.properties.push(prop.to_string());
+        None
     }
 
     fn parse_table_line(&mut self, func: &mut SpecFunction, stripped: &str) -> Option<String> {

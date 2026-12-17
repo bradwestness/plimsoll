@@ -9,3 +9,11 @@ pub fn clamp_timeout_secs(requested: u32) -> u32 {
 pub fn can_tighten_panic_mode(parent_forbid: bool, child_forbid: bool) -> bool {
     !parent_forbid || child_forbid
 }
+
+/// Returns `true` iff `seeds` is in `1..=10_000` and `[seed_start, seed_start + seeds - 1]` fits in `i64::MAX`.
+pub fn is_valid_simulate_bounds(seeds: u64, seed_start: u64) -> bool {
+    if !(1..=10_000).contains(&seeds) {
+        return false;
+    }
+    seed_start <= 9_223_372_036_854_775_807 - (seeds - 1)
+}

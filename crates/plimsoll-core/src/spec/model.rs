@@ -353,6 +353,9 @@ pub struct SpecSimulate {
     pub seeds: u32,
     /// Starting seed (default `1`).
     pub seed_start: u64,
+    /// Optional `- Given` virtual host pre-state clauses applied before each seed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub given: Vec<String>,
     /// Properties asserted on every seed.
     pub properties: Vec<String>,
 }
