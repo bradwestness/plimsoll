@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Sound `&str` / `String` SMT-LIB2 Lowering, Hardened SMT Soundness & Self-Verified Archive Path/DLL Classifiers:**
+  - Added SMT-LIB2 `String` lowering for `&str` / `String` parameters, UTF-8 string literals (with unambiguous `\u{...}` escaping and fail-closed rejection above SMT-LIB2's `U+2FFFF` alphabet ceiling), `starts_with`, `ends_with`, `contains`, `is_empty`, `is_ascii`, `==`/`!=`, and `len` (enforcing `is_ascii` UTF-8 byte-length soundness obligations across both Rust bodies and `Given`/`When`/`Returns`/`## Invariants` contracts).
+  - Hardened `plimsoll-core`'s SMT lowerer and witness decoder with lexical `let`/pattern shadowing scopes, `&mut` mutation and termination tracking across `match` arms, bidirectional `IntKind` inference & strict operand type matching, accurate `Option`/`Result` payload typing, and a dedicated S-expression/string-aware Z3 model parser (`smt/model.rs`).
+  - Promoted `is_https_url`, `is_safe_archive_path`, and `is_windows_runtime_dll_lower` into the self-verified `crates/plimsoll-core/src/smt/policy.rs.v.md` core, and introduced `DownloadPolicy` (`decide_download_policy`) so `decide_z3_action` proves full Z3 resolution precedence with zero `#[allow(clippy::fn_params_excessive_bools)]`.
+- **`plimsoll::spec_tests!` Auto-Scoped Submodules, Type Auto-Import & Strict Table Parsing:**
+  - `plimsoll::spec_tests!("src/foo.rs.v.md", crate::foo)` now expands into a unique private test submodule that automatically imports `crate::foo::*`, uses quote/backtick/escape-aware GFM row splitting, and fails compilation on mismatched row column counts rather than silently skipping rows.
 - **Auto-Provisioned Pinned Z3 Binary (`cargo plimsoll setup`):**
   - Pinned official `Z3Prover/z3` `5.4.1` release manifest with per-platform SHA-256 digests covering Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`x64`, `arm64`, `x86`), installing atomically into `~/.plimsoll/tools/z3/` (overridable via `PLIMSOLL_HOME`).
   - Self-verified `crates/plimsoll-core/src/smt/policy.rs.v.md` ↔ `policy.rs` core formally proving resolution precedence (`PLIMSOLL_Z3` > `PATH` > managed cache > pinned download) and overflow-safe bounded archive extraction limits.

@@ -83,22 +83,87 @@ pub(crate) fn expand(input: TokenStream) -> TokenStream {
     };
 
     let (constants, tables) = extract_constants_and_tables(&content);
+    let adjusted_module_path = parsed.module_path.as_ref().map(adjust_path_for_submodule);
     let mut test_fns = Vec::new();
     let span = parsed.spec_path.span();
 
     for table in tables {
-        match build_table_tests(&table, parsed.module_path.as_ref(), &constants, span) {
+        match build_table_tests(&table, adjusted_module_path.as_ref(), &constants, span) {
             Ok(mut fns) => test_fns.append(&mut fns),
             Err(err) => return err.to_compile_error().into(),
         }
     }
 
     let rel_lit = &parsed.spec_path;
+    let mod_name = build_submodule_ident(&rel);
+    let module_glob_import = adjusted_module_path.as_ref().map(|prefix| {
+        quote! {
+            #[allow(unused_imports)]
+            use #prefix :: *;
+        }
+    });
     quote! {
-        const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #rel_lit));
-        #(#test_fns)*
+        mod #mod_name {
+            #[allow(unused_imports)]
+            use super::*;
+            #module_glob_import
+
+            const _: &str = include_str!(concat!(env!("CARGO_MANIFEST_DIR"), "/", #rel_lit));
+            #(#test_fns)*
+        }
     }
     .into()
+}
+
+fn adjust_path_for_submodule(path: &Path) -> Path {
+    if path.leading_colon.is_some() {
+        return path.clone();
+    }
+    if let Some(first) = path.segments.first() {
+        if first.ident == "crate" {
+            return path.clone();
+        }
+        if first.ident == "self" {
+            let mut adjusted = path.clone();
+            if let Some(seg) = adjusted.segments.first_mut() {
+                seg.ident = Ident::new("super", seg.ident.span());
+            }
+            return adjusted;
+        }
+    }
+    let mut adjusted = Path {
+        leading_colon: None,
+        segments: syn::punctuated::Punctuated::new(),
+    };
+    adjusted.segments.push(syn::PathSegment::from(Ident::new(
+        "super",
+        Span::call_site(),
+    )));
+    for seg in &path.segments {
+        adjusted.segments.push(seg.clone());
+    }
+    adjusted
+}
+
+fn build_submodule_ident(rel_path: &str) -> Ident {
+    let trimmed = rel_path.strip_suffix(".rs.v.md").unwrap_or(rel_path);
+    let mut slug = String::with_capacity(trimmed.len());
+    let mut prev_underscore = false;
+    for ch in trimmed.chars() {
+        if ch.is_ascii_alphanumeric() {
+            slug.push(ch.to_ascii_lowercase());
+            prev_underscore = false;
+        } else if !prev_underscore && !slug.is_empty() {
+            slug.push('_');
+            prev_underscore = true;
+        }
+    }
+    let clean = slug.trim_matches('_');
+    if clean.is_empty() {
+        format_ident!("plimsoll_spec_tests")
+    } else {
+        format_ident!("plimsoll_spec_tests_{clean}")
+    }
 }
 
 fn build_table_tests(
@@ -126,7 +191,17 @@ fn build_table_tests(
 
     for (row_idx, row) in table.rows.iter().enumerate() {
         if row.len() != table.headers.len() {
-            continue;
+            return Err(syn::Error::new(
+                span,
+                format!(
+                    "example table for '{}' row {} has {} column(s), expected {} (headers: {:?})",
+                    table.fn_name,
+                    row_idx + 1,
+                    row.len(),
+                    table.headers.len(),
+                    table.headers
+                ),
+            ));
         }
         let mut args = Vec::new();
         for (col_idx, cell) in row.iter().enumerate() {
@@ -297,6 +372,113 @@ fn extract_fn_name(sig: &str) -> Option<String> {
 }
 
 fn split_pipe_row(line: &str) -> Vec<String> {
-    let inner = line.trim().trim_start_matches('|').trim_end_matches('|');
-    inner.split('|').map(|c| c.trim().to_string()).collect()
+    let mut inner = line.trim();
+    if let Some(s) = inner.strip_prefix('|') {
+        inner = s;
+    }
+    if let Some(s) = inner.strip_suffix('|') {
+        inner = s;
+    }
+    let mut cells = Vec::new();
+    let mut cur = String::new();
+    let mut in_ticks = false;
+    let mut in_quotes = false;
+    let mut escaped = false;
+    for ch in inner.chars() {
+        if escaped {
+            cur.push(ch);
+            escaped = false;
+            continue;
+        }
+        if ch == '\\' && (in_quotes || !in_ticks) {
+            cur.push(ch);
+            escaped = true;
+            continue;
+        }
+        if ch == '`' && !in_quotes {
+            in_ticks = !in_ticks;
+            cur.push(ch);
+        } else if ch == '"' && !in_ticks {
+            in_quotes = !in_quotes;
+            cur.push(ch);
+        } else if ch == '|' && !in_ticks && !in_quotes {
+            cells.push(cur.trim().to_string());
+            cur.clear();
+        } else {
+            cur.push(ch);
+        }
+    }
+    cells.push(cur.trim().to_string());
+    cells
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn split_pipe_row_respects_quotes_backticks_and_escapes() {
+        assert_eq!(
+            split_pipe_row(r#"| "a|b" | false |"#),
+            vec!["\"a|b\"", "false"]
+        );
+        assert_eq!(
+            split_pipe_row("| `0x01 | 0x02` | 3 |"),
+            vec!["`0x01 | 0x02`", "3"]
+        );
+        assert_eq!(
+            split_pipe_row(r#"| "bin\\z3" | false |"#),
+            vec![r#""bin\\z3""#, "false"]
+        );
+        assert_eq!(
+            split_pipe_row(r#"| "a\"|b" | true |"#),
+            vec![r#""a\"|b""#, "true"]
+        );
+    }
+
+    #[test]
+    fn build_table_tests_errors_on_mismatched_column_count() {
+        let table = ParsedTable {
+            fn_name: "demo".to_string(),
+            headers: vec!["x".to_string(), "returns".to_string()],
+            rows: vec![vec!["1".to_string(), "2".to_string(), "3".to_string()]],
+        };
+        let err = build_table_tests(&table, None, &BTreeMap::new(), Span::call_site())
+            .expect_err("mismatched row column count must be a compile error");
+        let msg = err.to_string();
+        assert!(msg.contains("has 3 column(s), expected 2"), "got: {msg}");
+    }
+
+    #[test]
+    fn build_table_tests_generates_tests_for_quoted_and_backtick_pipes() {
+        let md = "\
+# demo/pipes
+
+## Behavior
+
+### `check(s: &str) -> bool`
+
+| s | returns |
+| --- | --- |
+| \"a|b\" | true |
+
+### `bits(x: u8) -> u8`
+
+| x | returns |
+| --- | --- |
+| `0x01 | 0x02` | 3 |
+";
+        let (constants, tables) = extract_constants_and_tables(md);
+        assert_eq!(tables.len(), 2);
+        let t0 = build_table_tests(&tables[0], None, &constants, Span::call_site())
+            .expect("quoted pipe table");
+        assert_eq!(t0.len(), 1);
+        assert!(t0[0].to_string().contains("\"a|b\""));
+
+        let t1 = build_table_tests(&tables[1], None, &constants, Span::call_site())
+            .expect("backtick pipe table");
+        assert_eq!(t1.len(), 1);
+        let rendered = t1[0].to_string();
+        assert!(rendered.contains("0x01 | 0x02"), "got: {rendered}");
+    }
 }

@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 
 use crate::PlimsollError;
 use crate::smt::manifest::normalize_non_empty_path;
+pub use crate::smt::model::parse_z3_model;
 use crate::smt::provision::{Z3ProvisionEnv, resolve_z3};
 
 /// Configuration for Z3 execution and proof caching.
@@ -217,57 +218,4 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
             "unexpected Z3 output: stdout={stdout:?} stderr={stderr:?}"
         ))),
     }
-}
-
-/// Parses `(define-fun <name> () <Sort> <value>)` entries from a Z3 `(get-model)` response.
-pub fn parse_z3_model(stdout: &str) -> BTreeMap<String, String> {
-    let mut map = BTreeMap::new();
-    let lines: Vec<&str> = stdout.lines().collect();
-    let mut idx = 0;
-    while idx < lines.len() {
-        let trimmed = lines[idx].trim();
-        if let Some(rest) = trimmed.strip_prefix("(define-fun ") {
-            let parts: Vec<&str> = rest.split_whitespace().collect();
-            if let Some(name) = parts.first() {
-                // Value is either on the same line or the immediately following line.
-                let val_line = if trimmed.ends_with(')')
-                    && trimmed.matches('(').count() == trimmed.matches(')').count()
-                {
-                    trimmed
-                        .rsplit_once(')')
-                        .and_then(|(head, _)| head.split_whitespace().last())
-                        .unwrap_or("")
-                        .to_string()
-                } else if idx + 1 < lines.len() {
-                    idx += 1;
-                    lines[idx].trim().trim_end_matches(')').trim().to_string()
-                } else {
-                    String::new()
-                };
-                if !val_line.is_empty() {
-                    map.insert((*name).to_string(), normalize_smt_value(&val_line));
-                }
-            }
-        }
-        idx += 1;
-    }
-    map
-}
-
-fn normalize_smt_value(raw: &str) -> String {
-    let s = raw.trim();
-    if let Some(inner) = s.strip_prefix("(- ").and_then(|r| r.strip_suffix(')')) {
-        return format!("-{}", inner.trim());
-    }
-    if let Some(hex) = s.strip_prefix("#x")
-        && let Ok(v) = u128::from_str_radix(hex, 16)
-    {
-        return v.to_string();
-    }
-    if let Some(bin) = s.strip_prefix("#b")
-        && let Ok(v) = u128::from_str_radix(bin, 2)
-    {
-        return v.to_string();
-    }
-    s.to_string()
 }

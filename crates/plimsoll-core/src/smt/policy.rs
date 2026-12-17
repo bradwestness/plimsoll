@@ -1,5 +1,5 @@
-//! Self-verified Z3 resolution precedence and bounded archive extraction rules
-//! paired with `policy.rs.v.md`.
+//! Self-verified Z3 resolution precedence, download policy, path/DLL classifiers,
+//! and bounded archive extraction rules paired with `policy.rs.v.md`.
 
 /// Maximum downloaded archive size in bytes (256 MiB).
 pub const MAX_ARCHIVE_BYTES: u64 = 256 * 1024 * 1024;
@@ -12,6 +12,19 @@ pub const MAX_EXTRACTED_ENTRY_BYTES: u64 = 128 * 1024 * 1024;
 
 /// Maximum number of files extracted from a pinned Z3 archive.
 pub const MAX_EXTRACTED_ENTRIES: u32 = 16;
+
+/// Effective download mode derived from CLI flags and `PLIMSOLL_NO_DOWNLOAD`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DownloadPolicy {
+    /// Downloads are disabled; use only locally available binaries.
+    Offline,
+    /// Download the pinned Z3 release if no local binary is available.
+    Auto,
+    /// Force re-downloading the pinned Z3 release even if a local binary exists.
+    Force,
+    /// Force install was requested while downloads are forbidden (fail closed).
+    ForceBlocked,
+}
 
 /// Resolution action chosen for locating or provisioning the `z3` binary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -28,22 +41,33 @@ pub enum Z3ResolutionAction {
     Unavailable,
 }
 
+/// Classifies the effective [`DownloadPolicy`] from `(allow_download, force_install)`.
+pub fn decide_download_policy(allow_download: bool, force_install: bool) -> DownloadPolicy {
+    if force_install {
+        if allow_download {
+            DownloadPolicy::Force
+        } else {
+            DownloadPolicy::ForceBlocked
+        }
+    } else if allow_download {
+        DownloadPolicy::Auto
+    } else {
+        DownloadPolicy::Offline
+    }
+}
+
 /// Determines how Plimsoll resolves or provisions the `z3` executable.
-// Five explicit booleans allow Z3 to formally prove the full precedence table directly.
-#[allow(clippy::fn_params_excessive_bools)]
 pub fn decide_z3_action(
     has_env_override: bool,
     on_path: bool,
     in_managed_cache: bool,
-    allow_download: bool,
-    force_install: bool,
+    download_policy: DownloadPolicy,
 ) -> Z3ResolutionAction {
-    if force_install {
-        return if allow_download {
-            Z3ResolutionAction::Download
-        } else {
-            Z3ResolutionAction::Unavailable
-        };
+    if download_policy == DownloadPolicy::Force {
+        return Z3ResolutionAction::Download;
+    }
+    if download_policy == DownloadPolicy::ForceBlocked {
+        return Z3ResolutionAction::Unavailable;
     }
     if has_env_override {
         return Z3ResolutionAction::UseEnv;
@@ -54,7 +78,7 @@ pub fn decide_z3_action(
     if in_managed_cache {
         return Z3ResolutionAction::UseManagedCache;
     }
-    if allow_download {
+    if download_policy == DownloadPolicy::Auto {
         Z3ResolutionAction::Download
     } else {
         Z3ResolutionAction::Unavailable
@@ -79,4 +103,31 @@ pub fn can_extract_next_entry(
         && entry_bytes <= max_entry_bytes
         && total_bytes <= max_total_bytes
         && entry_bytes <= max_total_bytes - total_bytes
+}
+
+/// Returns `true` iff `url` uses the `https://` scheme.
+pub fn is_https_url(url: &str) -> bool {
+    url.starts_with("https://")
+}
+
+/// Returns `true` iff a slash-normalized ZIP entry path is non-empty, relative,
+/// non-directory, and free of traversal (`..`), drive prefixes (`:`), backslashes, and NUL bytes.
+pub fn is_safe_archive_path(normalized: &str) -> bool {
+    !normalized.is_empty()
+        && !normalized.starts_with('/')
+        && !normalized.ends_with('/')
+        && !normalized.contains("..")
+        && !normalized.contains(':')
+        && !normalized.contains('\\')
+        && !normalized.contains('\0')
+}
+
+/// Returns `true` iff a pre-lowercased filename is an allowlisted Windows VC++ runtime DLL.
+// Caller normalizes ASCII casing first so Z3 can verify the exact suffix contract.
+#[allow(clippy::case_sensitive_file_extension_comparisons)]
+pub fn is_windows_runtime_dll_lower(lower_name: &str) -> bool {
+    lower_name.ends_with(".dll")
+        && (lower_name.starts_with("msvcp")
+            || lower_name.starts_with("vcruntime")
+            || lower_name.starts_with("vcomp"))
 }

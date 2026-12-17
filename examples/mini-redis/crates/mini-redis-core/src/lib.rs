@@ -11,18 +11,10 @@ pub mod frame;
 pub mod store;
 
 #[cfg(test)]
-mod frame_examples {
-    plimsoll::spec_tests!("src/frame.rs.v.md", crate::frame);
-}
+plimsoll::spec_tests!("src/frame.rs.v.md", crate::frame);
 
 #[cfg(test)]
-mod connection_examples {
-    use crate::connection::{ConnEvent, ConnState};
-
-    plimsoll::spec_tests!("src/connection.rs.v.md", crate::connection);
-}
+plimsoll::spec_tests!("src/connection.rs.v.md", crate::connection);
 
 #[cfg(test)]
-mod store_examples {
-    plimsoll::spec_tests!("src/store.rs.v.md", crate::store);
-}
+plimsoll::spec_tests!("src/store.rs.v.md", crate::store);

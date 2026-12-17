@@ -2,7 +2,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::smt::types::RustType;
+use crate::smt::types::{RustType, is_bv_mode};
+use crate::spec::OverflowMode;
 
 /// Scalarized SMT-LIB2 representation of a Rust value.
 #[derive(Debug, Clone)]
@@ -76,9 +77,16 @@ impl SmtVal {
     }
 
     /// Combines two values of identical shape with an SMT-LIB2 `ite`.
-    pub fn ite(cond: &str, then_val: &Self, else_val: &Self) -> Result<Self, String> {
+    pub fn ite(
+        cond: &str,
+        then_val: &Self,
+        else_val: &Self,
+        overflow: OverflowMode,
+    ) -> Result<Self, String> {
         match (then_val, else_val) {
-            (Self::Scalar { ty: t1, expr: e1 }, Self::Scalar { expr: e2, .. }) => {
+            (Self::Scalar { ty: t1, expr: e1 }, Self::Scalar { ty: t2, expr: e2 })
+                if scalars_compatible(t1, t2, overflow) =>
+            {
                 Ok(Self::Scalar {
                     ty: t1.clone(),
                     expr: format!("(ite {cond} {e1} {e2})"),
@@ -98,7 +106,7 @@ impl SmtVal {
             ) => Ok(Self::Option {
                 inner_ty: inner_ty.clone(),
                 is_some: format!("(ite {cond} {s1} {s2})"),
-                value: Box::new(Self::ite(cond, v1, v2)?),
+                value: Box::new(Self::ite(cond, v1, v2, overflow)?),
             }),
             (
                 Self::Result {
@@ -118,19 +126,28 @@ impl SmtVal {
                 ok_ty: ok_ty.clone(),
                 err_ty: err_ty.clone(),
                 is_ok: format!("(ite {cond} {o1} {o2})"),
-                ok: Box::new(Self::ite(cond, v1, v2)?),
-                err: Box::new(Self::ite(cond, e1, e2)?),
+                ok: Box::new(Self::ite(cond, v1, v2, overflow)?),
+                err: Box::new(Self::ite(cond, e1, e2, overflow)?),
             }),
-            (Self::Struct { name, fields: f1 }, Self::Struct { fields: f2, .. }) => {
+            (
+                Self::Struct {
+                    name: n1,
+                    fields: f1,
+                },
+                Self::Struct {
+                    name: n2,
+                    fields: f2,
+                },
+            ) if n1 == n2 && f1.len() == f2.len() => {
                 let mut merged = BTreeMap::new();
                 for (k, v1) in f1 {
                     let v2 = f2
                         .get(k)
                         .ok_or_else(|| format!("mismatched struct field '{k}' in ite"))?;
-                    merged.insert(k.clone(), Self::ite(cond, v1, v2)?);
+                    merged.insert(k.clone(), Self::ite(cond, v1, v2, overflow)?);
                 }
                 Ok(Self::Struct {
-                    name: name.clone(),
+                    name: n1.clone(),
                     fields: merged,
                 })
             }
@@ -140,9 +157,11 @@ impl SmtVal {
     }
 
     /// Produces an SMT-LIB2 equality formula `a == b`.
-    pub fn eq_smt(a: &Self, b: &Self) -> Result<String, String> {
+    pub fn eq_smt(a: &Self, b: &Self, overflow: OverflowMode) -> Result<String, String> {
         match (a, b) {
-            (Self::Scalar { expr: e1, .. }, Self::Scalar { expr: e2, .. }) => {
+            (Self::Scalar { ty: t1, expr: e1 }, Self::Scalar { ty: t2, expr: e2 })
+                if scalars_compatible(t1, t2, overflow) =>
+            {
                 Ok(format!("(= {e1} {e2})"))
             }
             (
@@ -157,7 +176,7 @@ impl SmtVal {
                     ..
                 },
             ) => {
-                let val_eq = Self::eq_smt(v1, v2)?;
+                let val_eq = Self::eq_smt(v1, v2, overflow)?;
                 Ok(format!("(and (= {s1} {s2}) (=> {s1} {val_eq}))"))
             }
             (
@@ -174,17 +193,26 @@ impl SmtVal {
                     ..
                 },
             ) => {
-                let ok_eq = Self::eq_smt(v1, v2)?;
-                let err_eq = Self::eq_smt(e1, e2)?;
+                let ok_eq = Self::eq_smt(v1, v2, overflow)?;
+                let err_eq = Self::eq_smt(e1, e2, overflow)?;
                 Ok(format!("(and (= {o1} {o2}) (ite {o1} {ok_eq} {err_eq}))"))
             }
-            (Self::Struct { fields: f1, .. }, Self::Struct { fields: f2, .. }) => {
+            (
+                Self::Struct {
+                    name: n1,
+                    fields: f1,
+                },
+                Self::Struct {
+                    name: n2,
+                    fields: f2,
+                },
+            ) if n1 == n2 && f1.len() == f2.len() => {
                 let mut parts = Vec::new();
                 for (k, v1) in f1 {
                     let v2 = f2
                         .get(k)
                         .ok_or_else(|| format!("mismatched struct field '{k}' in equality"))?;
-                    parts.push(Self::eq_smt(v1, v2)?);
+                    parts.push(Self::eq_smt(v1, v2, overflow)?);
                 }
                 if parts.is_empty() {
                     Ok("true".to_string())
@@ -195,5 +223,47 @@ impl SmtVal {
             (Self::Unit, Self::Unit) => Ok("true".to_string()),
             _ => Err("incompatible types in equality comparison".to_string()),
         }
+    }
+}
+
+/// Returns `true` when two [`RustType`] values have compatible SMT sorts under `overflow`.
+pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowMode) -> bool {
+    match (t1, t2) {
+        (RustType::Bool, RustType::Bool)
+        | (RustType::Str, RustType::Str)
+        | (RustType::Unit, RustType::Unit) => true,
+        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => n1 == n2,
+        (RustType::Int(k1), RustType::Int(k2)) => k1 == k2 || !is_bv_mode(overflow),
+        (RustType::Option(a), RustType::Option(b)) => types_compatible(a, b, overflow),
+        (RustType::Result(o1, e1), RustType::Result(o2, e2)) => {
+            types_compatible(o1, o2, overflow) && types_compatible(e1, e2, overflow)
+        }
+        (
+            RustType::Struct {
+                name: n1,
+                fields: f1,
+            },
+            RustType::Struct {
+                name: n2,
+                fields: f2,
+            },
+        ) => {
+            n1 == n2
+                && f1.len() == f2.len()
+                && f1
+                    .iter()
+                    .zip(f2.iter())
+                    .all(|((k1, ft1), (k2, ft2))| k1 == k2 && types_compatible(ft1, ft2, overflow))
+        }
+        _ => false,
+    }
+}
+
+fn scalars_compatible(t1: &RustType, t2: &RustType, overflow: OverflowMode) -> bool {
+    match (t1, t2) {
+        (RustType::Bool, RustType::Bool) | (RustType::Str, RustType::Str) => true,
+        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => n1 == n2,
+        (RustType::Int(k1), RustType::Int(k2)) => k1 == k2 || !is_bv_mode(overflow),
+        _ => false,
     }
 }

@@ -21,13 +21,11 @@ Collapse verified core implementations in GitHub PR diffs via `.gitattributes`:
 crates/*-core/src/**/*.rs linguist-generated=true
 ```
 
-Add `plimsoll` under `[dev-dependencies]` to compile inline Markdown example tables into native `#[test]` functions:
+Add `plimsoll` under `[dev-dependencies]` to compile inline Markdown example tables into native `#[test]` functions (each invocation generates an isolated test submodule and auto-imports the target module's public types and enums):
 
 ```rust
 #[cfg(test)]
-mod frame_examples {
-    plimsoll::spec_tests!("src/frame.rs.v.md", crate::frame);
-}
+plimsoll::spec_tests!("src/frame.rs.v.md", crate::frame);
 ```
 
 ## Rust Capability Confinement (`## Permissions`)

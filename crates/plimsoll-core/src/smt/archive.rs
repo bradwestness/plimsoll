@@ -12,7 +12,8 @@ use crate::PlimsollError;
 use crate::smt::manifest::{Z3Platform, Z3ReleaseAsset};
 use crate::smt::policy::{
     MAX_EXTRACTED_ENTRIES, MAX_EXTRACTED_ENTRY_BYTES, MAX_TOTAL_EXTRACTED_BYTES,
-    can_accept_archive_bytes, can_extract_next_entry,
+    can_accept_archive_bytes, can_extract_next_entry, is_safe_archive_path,
+    is_windows_runtime_dll_lower,
 };
 
 const POSIX_FILE_TYPE_MASK: u32 = 0o170_000;
@@ -197,7 +198,7 @@ fn classify_entry(
     is_windows: bool,
 ) -> Option<(String, bool)> {
     let normalized = raw_name.replace('\\', "/");
-    if !is_safe_archive_path(&normalized) {
+    if !is_safe_archive_path(&normalized) || normalized.chars().any(char::is_control) {
         return None;
     }
 
@@ -231,15 +232,6 @@ fn classify_entry(
     None
 }
 
-fn is_safe_archive_path(normalized: &str) -> bool {
-    !normalized.is_empty()
-        && !normalized.starts_with('/')
-        && !normalized.ends_with('/')
-        && !normalized.contains("..")
-        && !normalized.contains(':')
-        && !normalized.chars().any(char::is_control)
-}
-
 fn is_safe_ascii_file_name(file_name: &str) -> bool {
     !file_name.is_empty()
         && !file_name.starts_with('.')
@@ -251,12 +243,7 @@ fn is_safe_ascii_file_name(file_name: &str) -> bool {
 
 fn is_windows_runtime_dll(file_name: &str) -> bool {
     let lower = file_name.to_ascii_lowercase();
-    Path::new(&lower)
-        .extension()
-        .is_some_and(|ext| ext.eq_ignore_ascii_case("dll"))
-        && (lower.starts_with("msvcp")
-            || lower.starts_with("vcruntime")
-            || lower.starts_with("vcomp"))
+    is_windows_runtime_dll_lower(&lower)
 }
 
 fn validate_regular_entry<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<(), PlimsollError> {

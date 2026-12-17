@@ -20,10 +20,7 @@ pub mod spec;
 plimsoll::spec_tests!("src/limits.rs.v.md", crate::limits);
 
 #[cfg(test)]
-mod policy_spec_tests {
-    use crate::smt::policy::Z3ResolutionAction;
-    plimsoll::spec_tests!("src/smt/policy.rs.v.md", crate::smt::policy);
-}
+plimsoll::spec_tests!("src/smt/policy.rs.v.md", crate::smt::policy);
 
 /// Canonical VerifiedMark Rust profile identifier.
 pub const PROFILE_ID: &str = "verifiedmark-rust/0.1";

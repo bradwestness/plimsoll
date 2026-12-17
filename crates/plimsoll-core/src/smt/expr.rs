@@ -9,6 +9,8 @@ use crate::smt::lexer::{Token, tokenize};
 pub enum ContractExpr {
     /// Integer literal (decimal or `0x` hex).
     Int(i128),
+    /// UTF-8 string literal (`"..."`).
+    Str(String),
     /// Boolean literal (`true` / `false`).
     Bool(bool),
     /// Identifier or path (`x`, `VesselState::Berthed`, `MAX_CAP`, `None`).
@@ -449,6 +451,7 @@ impl ExprParser {
         }
         match self.advance() {
             Token::Int(v) => Ok(ContractExpr::Int(v)),
+            Token::Str(s) => Ok(ContractExpr::Str(s)),
             Token::LParen => {
                 let expr = self.parse_implies()?;
                 if !matches!(self.advance(), Token::RParen) {

@@ -160,6 +160,8 @@ pub fn infer_int_kind(suffix: &str, expected: Option<&RustType>) -> IntKind {
 pub enum RustType {
     /// `bool`
     Bool,
+    /// UTF-8 string slice or owned string (`&str`, `String`, `str`).
+    Str,
     /// Fixed-width signed/unsigned integer (`i8..i128`, `u8..u128`, `isize`, `usize`).
     Int(IntKind),
     /// `Option<T>`
@@ -262,6 +264,13 @@ impl RustType {
                     expr: prefix.to_string(),
                 }
             }
+            Self::Str => {
+                decls.push(format!("(declare-const {prefix} String)"));
+                SmtVal::Scalar {
+                    ty: self.clone(),
+                    expr: prefix.to_string(),
+                }
+            }
             Self::Int(kind) => {
                 let sort = kind.smt_sort(overflow);
                 decls.push(format!("(declare-const {prefix} {sort})"));
@@ -339,6 +348,10 @@ impl RustType {
                 ty: Self::Bool,
                 expr: "false".to_string(),
             },
+            Self::Str => SmtVal::Scalar {
+                ty: Self::Str,
+                expr: "\"\"".to_string(),
+            },
             Self::Int(kind) => SmtVal::Scalar {
                 ty: Self::Int(*kind),
                 expr: kind.smt_literal(0, overflow),
@@ -377,6 +390,7 @@ impl RustType {
 fn parse_primitive_type(compact: &str, ptr_bits: u32) -> Option<RustType> {
     match compact {
         "bool" => Some(RustType::Bool),
+        "str" | "String" | "string" | "text" => Some(RustType::Str),
         "()" | "unit" => Some(RustType::Unit),
         "i8" => Some(RustType::Int(IntKind {
             signed: true,
@@ -428,4 +442,39 @@ fn parse_primitive_type(compact: &str, ptr_bits: u32) -> Option<RustType> {
         })),
         _ => None,
     }
+}
+
+/// Maximum Unicode scalar value supported by SMT-LIB2 2.6 Strings theory (`0x00000..=0x2FFFF`).
+pub const MAX_SMT_UNICODE_SCALAR: u32 = 0x2_FFFF;
+
+/// Encodes a Rust string literal as an SMT-LIB2 2.6 `String` literal with unambiguous escaping.
+///
+/// Fails closed if any character exceeds SMT-LIB2 2.6's `0x00000..=0x2FFFF` Unicode scalar range.
+pub fn smt_string_literal(s: &str) -> Result<String, String> {
+    let mut out = String::with_capacity(s.len() + 2);
+    out.push('"');
+    for ch in s.chars() {
+        let code = ch as u32;
+        if code > MAX_SMT_UNICODE_SCALAR {
+            return Err(format!(
+                "string literal character U+{code:04X} exceeds SMT-LIB2 2.6 max Unicode scalar U+2FFFF (fail-closed)"
+            ));
+        }
+        match ch {
+            '"' => out.push_str("\"\""),
+            '\\' => out.push_str("\\u{5c}"),
+            ' '..='~' => out.push(ch),
+            _ => {
+                use std::fmt::Write as _;
+                let _ = write!(&mut out, "\\u{{{code:x}}}");
+            }
+        }
+    }
+    out.push('"');
+    Ok(out)
+}
+
+/// Returns an SMT-LIB2 `Bool` expression asserting every character in `s_smt` is 7-bit ASCII.
+pub fn smt_is_ascii_expr(s_smt: &str) -> String {
+    format!("(str.in_re {s_smt} (re.* (re.range \"\\u{{0}}\" \"\\u{{7f}}\")))")
 }
