@@ -67,6 +67,8 @@ pub struct ParsedModule {
     pub const_names: BTreeSet<String>,
     /// Collected `impl From<Source> for Target` conversions keyed by `(source_ty, target_ty)`.
     pub from_impls: BTreeMap<(String, String), FromImpl>,
+    /// Extracted `// @invariant: <expr>` loop annotations keyed by 1-based line number of `for`.
+    pub loop_invariants: BTreeMap<usize, Vec<String>>,
 }
 
 impl ParsedModule {
@@ -205,7 +207,66 @@ pub fn collect_module(file: &syn::File) -> ParsedModule {
         consts,
         const_names,
         from_impls,
+        loop_invariants: BTreeMap::new(),
     }
+}
+
+/// Scans `rs_src` for `// @invariant: <expr>` comment lines immediately preceding (or inside the
+/// opening brace of) a `for` loop, returning a map from the 1-based `for` line to its invariants.
+pub fn extract_loop_invariants(rs_src: &str) -> BTreeMap<usize, Vec<String>> {
+    let lines: Vec<&str> = rs_src.lines().collect();
+    let mut map: BTreeMap<usize, Vec<String>> = BTreeMap::new();
+    let mut pending: Vec<String> = Vec::new();
+    let mut consumed_until = 0usize;
+
+    for (idx, raw) in lines.iter().enumerate() {
+        if idx < consumed_until {
+            continue;
+        }
+        let line_no = idx + 1;
+        let trimmed = raw.trim();
+        if let Some(inv) = parse_invariant_comment(trimmed) {
+            pending.push(inv);
+            continue;
+        }
+        if trimmed.is_empty() || trimmed.starts_with("//") {
+            continue;
+        }
+        let is_for_line =
+            trimmed.starts_with("for ") || trimmed.starts_with("for(") || trimmed.contains(" for ");
+        if is_for_line {
+            let mut invs = std::mem::take(&mut pending);
+            // Also accept `// @invariant:` lines immediately after the opening `{`.
+            let mut j = idx + 1;
+            while j < lines.len() {
+                let inner = lines[j].trim();
+                if let Some(inv) = parse_invariant_comment(inner) {
+                    invs.push(inv);
+                    j += 1;
+                } else if inner.is_empty() {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            consumed_until = j;
+            if !invs.is_empty() {
+                map.insert(line_no, invs);
+            }
+        } else {
+            pending.clear();
+        }
+    }
+    map
+}
+
+fn parse_invariant_comment(trimmed: &str) -> Option<String> {
+    let rest = trimmed.strip_prefix("//")?.trim();
+    let expr = rest
+        .strip_prefix("@invariant:")
+        .or_else(|| rest.strip_prefix("@invariant "))?
+        .trim();
+    (!expr.is_empty()).then(|| expr.to_string())
 }
 
 fn collect_trait_impl(imp: &syn::ItemImpl) -> Option<TraitImpl> {
@@ -370,6 +431,20 @@ pub fn type_to_compact_string(ty: &Type) -> String {
             }
         }
         Type::Slice(s) => format!("[{}]", type_to_compact_string(&s.elem)),
+        Type::Array(a) => {
+            let len_str = match &a.len {
+                syn::Expr::Lit(syn::ExprLit {
+                    lit: syn::Lit::Int(i),
+                    ..
+                }) => i.to_string(),
+                syn::Expr::Path(p) => p
+                    .path
+                    .get_ident()
+                    .map_or_else(|| "unsupported".to_string(), ToString::to_string),
+                _ => "unsupported".to_string(),
+            };
+            format!("[{};{len_str}]", type_to_compact_string(&a.elem))
+        }
         Type::Tuple(t) => {
             let elems: Vec<String> = t.elems.iter().map(type_to_compact_string).collect();
             format!("({})", elems.join(","))

@@ -11,7 +11,7 @@ use crate::smt::payload::resolve_enum_variant_in_module;
 use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
 use crate::smt::value::validate_int_literal;
-use crate::smt::{calls, contract_lower, pattern, rust_ops, slices, structs};
+use crate::smt::{calls, contract_lower, loops, pattern, rust_ops, seq, structs};
 use crate::spec::{OverflowMode, PanicMode, PointerWidth, SpecDocument};
 
 /// Lowering context carrying active bindings, path condition, and collected obligations.
@@ -280,8 +280,16 @@ impl LowerCtx<'_> {
             Expr::MethodCall(mc) => calls::lower_method_call(self, mc, expected),
             Expr::Struct(es) => structs::lower_struct_expr(self, es, expected),
             Expr::Try(t) => structs::lower_try_expr(self, t),
-            Expr::Array(arr) => slices::lower_bytes_array_expr(self, &arr.elems),
-            Expr::Index(idx) => slices::lower_bytes_index(self, &idx.expr, &idx.index),
+            Expr::Array(arr) => seq::lower_array_expr(self, &arr.elems, expected),
+            Expr::Index(idx) => seq::lower_index_expr(self, &idx.expr, &idx.index),
+            Expr::ForLoop(fl) => loops::lower_for_loop(self, fl),
+            Expr::While(_) | Expr::Loop(_) => Err(
+                "`while` and `loop` are not supported in SMT lowering; use a bounded `for i in lo..hi` loop (with `// @invariant:` if symbolic) (fail-closed)"
+                    .to_string(),
+            ),
+            Expr::Break(_) | Expr::Continue(_) => {
+                Err("`break` and `continue` are not supported in SMT lowering (fail-closed)".to_string())
+            }
             Expr::Field(f) => {
                 let base = self.lower_rust_expr(&f.base, None)?;
                 let fname = match &f.member {

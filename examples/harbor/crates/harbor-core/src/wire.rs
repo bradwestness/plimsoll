@@ -25,3 +25,17 @@ pub fn is_safe_order_id(id: &str) -> bool {
 pub fn is_supported_currency(code: &str) -> bool {
     code == "USD" || code == "EUR" || code == "GBP"
 }
+
+/// Returns `true` iff every byte in `buf` is printable 7-bit ASCII (`0x20..=0x7E`).
+#[allow(clippy::needless_range_loop)]
+pub fn all_bytes_ascii_printable(buf: &[u8]) -> bool {
+    // @invariant: 0 <= i and i <= len(buf)
+    // @invariant: forall(j, 0, i, load_u8(buf, j) >= 32 and load_u8(buf, j) <= 126)
+    for i in 0..buf.len() {
+        let b = buf[i];
+        if !(32..=126).contains(&b) {
+            return false;
+        }
+    }
+    true
+}

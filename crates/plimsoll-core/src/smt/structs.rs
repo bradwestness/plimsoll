@@ -371,6 +371,10 @@ pub(crate) fn rust_type_key(ty: &RustType) -> String {
         RustType::Bool => "bool".to_string(),
         RustType::Str => "String".to_string(),
         RustType::Bytes => "&[u8]".to_string(),
+        RustType::Seq { elem, fixed_len } => match fixed_len {
+            Some(n) => format!("[{};{n}]", rust_type_key(elem)),
+            None => format!("&[{}]", rust_type_key(elem)),
+        },
         RustType::Unit => "()".to_string(),
         RustType::Int(k) => match (k.signed, k.bits) {
             (true, 8) => "i8".to_string(),

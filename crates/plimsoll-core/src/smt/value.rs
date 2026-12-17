@@ -257,6 +257,16 @@ pub(crate) fn same_rust_type(t1: &RustType, t2: &RustType) -> bool {
         | (RustType::Bytes, RustType::Bytes)
         | (RustType::Unit, RustType::Unit) => true,
         (RustType::Int(k1), RustType::Int(k2)) => k1 == k2,
+        (
+            RustType::Seq {
+                elem: e1,
+                fixed_len: l1,
+            },
+            RustType::Seq {
+                elem: e2,
+                fixed_len: l2,
+            },
+        ) => same_rust_type(e1, e2) && l1 == l2,
         (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => {
             short_type_name(n1) == short_type_name(n2)
         }
@@ -324,6 +334,9 @@ pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowM
                 && payload_variants_compatible(v1, v2, overflow)
         }
         (RustType::Int(k1), RustType::Int(k2)) => k1 == k2 || !is_bv_mode(overflow),
+        (RustType::Seq { elem: e1, .. }, RustType::Seq { elem: e2, .. }) => {
+            types_compatible(e1, e2, overflow)
+        }
         (RustType::Option(a), RustType::Option(b)) => types_compatible(a, b, overflow),
         (RustType::Result(o1, e1), RustType::Result(o2, e2)) => {
             types_compatible(o1, o2, overflow) && types_compatible(e1, e2, overflow)
@@ -356,6 +369,9 @@ fn scalars_compatible(t1: &RustType, t2: &RustType, overflow: OverflowMode) -> b
         | (RustType::Str, RustType::Str)
         | (RustType::Bytes, RustType::Bytes) => true,
         (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => n1 == n2,
+        (RustType::Seq { elem: e1, .. }, RustType::Seq { elem: e2, .. }) => {
+            scalars_compatible(e1, e2, overflow)
+        }
         (RustType::Int(k1), RustType::Int(k2)) => k1 == k2 || !is_bv_mode(overflow),
         _ => false,
     }

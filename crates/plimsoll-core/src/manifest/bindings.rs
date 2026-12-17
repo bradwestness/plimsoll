@@ -218,7 +218,8 @@ fn verify_loaded_pair(
         return Ok(());
     }
 
-    let impl_module = collect_module(&syn_file);
+    let mut impl_module = collect_module(&syn_file);
+    impl_module.loop_invariants = crate::analyzer::collect::extract_loop_invariants(&rs_src);
     let Some(overlay_spec) = build_overlay_spec(
         iface_spec,
         impl_spec,

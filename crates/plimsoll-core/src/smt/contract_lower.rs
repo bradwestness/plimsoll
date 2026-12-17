@@ -24,6 +24,7 @@ pub fn lower_contract(
         ctx,
         guard: guard.to_string(),
         obligations,
+        quant_counter: 0,
     };
     scope.lower(expr, env, expected)
 }
@@ -32,6 +33,7 @@ pub(crate) struct ContractScope<'a, 'b> {
     pub(crate) ctx: &'a LowerCtx<'a>,
     pub(crate) guard: String,
     pub(crate) obligations: &'b mut Vec<(String, String)>,
+    pub(crate) quant_counter: usize,
 }
 
 impl ContractScope<'_, '_> {

@@ -334,7 +334,8 @@ impl VerifiedRegistry {
         if let Some(first) = cap_diags.first() {
             return Ok(Err(first.message.clone()));
         }
-        let module = collect_module(&syn_file);
+        let mut module = collect_module(&syn_file);
+        module.loop_invariants = crate::analyzer::collect::extract_loop_invariants(&rs_src);
         let exp_diags = check_exports(&module, &spec, &display);
         if let Some(first) = exp_diags.first() {
             return Ok(Err(first.message.clone()));

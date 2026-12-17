@@ -60,3 +60,17 @@ Returns `true` if and only if `code` is one of Harbor's supported ISO-4217 curre
 | "EUR" | true |
 | "GBP" | true |
 | "JPY" | false |
+
+### `all_bytes_ascii_printable(buf: &[u8]) -> bool`
+
+Returns `true` if and only if every byte in `buf` is printable 7-bit ASCII (`0x20..=0x7E`), proved inductively via a bounded loop invariant.
+
+- Returns `result == forall(i, 0, len(buf), load_u8(buf, i) >= 32 and load_u8(buf, i) <= 126)`
+
+| buf | returns |
+| --- | --- |
+| b"" | true |
+| b"HRB1:PAID" | true |
+| b"hello world!" | true |
+| b"bad\nline" | false |
+| b"\x7f" | false |

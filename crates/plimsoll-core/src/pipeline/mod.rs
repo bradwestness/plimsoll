@@ -384,7 +384,8 @@ fn verify_behavior_impl(
     }
 
     // Stage 5: export
-    let module = collect_module(&syn_file);
+    let mut module = collect_module(&syn_file);
+    module.loop_invariants = crate::analyzer::collect::extract_loop_invariants(&rs_src);
     spec_diags.extend(check_exports(&module, spec, display));
     if !spec_diags.is_empty() {
         return Ok(());

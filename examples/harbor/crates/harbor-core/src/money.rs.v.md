@@ -59,3 +59,11 @@ Applies an additional flat credit to an existing invoice via functional update w
 
 - When `credit_cents <= old(self.subtotal_cents) - old(self.discount_cents)`, returns `result == true and self.discount_cents == old(self.discount_cents) + credit_cents and self.total_cents == old(self.total_cents) - credit_cents`
 - When `credit_cents > old(self.subtotal_cents) - old(self.discount_cents)`, returns `result == false and self.discount_cents == old(self.discount_cents) and self.total_cents == old(self.total_cents)`
+
+### `sum_four_items(items: &[u64; 4]) -> u64`
+
+Sums four bounded line-item prices in cents via an exact unrolled fixed-array loop, guaranteeing the result fits within `MAX_ORDER_CENTS`.
+
+- Given `forall(i, 0, 4, load(items, i) <= 1000000)`
+- Returns `result == load(items, 0) + load(items, 1) + load(items, 2) + load(items, 3)`
+- Returns `result <= MAX_ORDER_CENTS`

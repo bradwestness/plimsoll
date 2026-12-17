@@ -307,6 +307,10 @@ pub fn lower_method_call(
             ty: RustType::Bytes,
             expr: lhs,
         } => lower_bytes_method_call(ctx, &method, &lhs, &mc.args),
+        SmtVal::Scalar {
+            ty: RustType::Seq { elem, .. },
+            expr: lhs,
+        } => crate::smt::seq::lower_seq_method_call(ctx, &method, &elem, &lhs, &mc.args),
         SmtVal::Option {
             inner_ty,
             is_some,
