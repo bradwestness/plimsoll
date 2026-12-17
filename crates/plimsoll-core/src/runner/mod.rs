@@ -8,6 +8,8 @@ pub mod prelude;
 pub mod scenario_ast;
 pub mod scenario_call;
 pub mod sim_runtime;
+pub mod simulate_ast;
+pub mod simulate_codegen;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -20,6 +22,8 @@ use crate::runner::compile::compile_and_run_harness;
 use crate::runner::fuzz_ast::parse_fuzz_block;
 use crate::runner::scenario_ast::parse_scenario;
 use crate::runner::sim_runtime::discover_host_traits;
+use crate::runner::simulate_ast::parse_simulate_block;
+use crate::runner::simulate_codegen::generate_simulate_harness;
 use crate::spec::{Diagnostic, SpecDocument};
 
 const RESULT_PREFIX: &str = "__PLIMSOLL_RESULT__:";
@@ -120,7 +124,7 @@ pub fn run_scenarios_and_fuzz(
             }
         };
 
-    collect_harness_results(&run, &expected, spec_display, &mut outcome);
+    collect_harness_results(&run, &expected, spec_display, "scenario", &mut outcome);
     outcome
 }
 
@@ -128,6 +132,7 @@ fn collect_harness_results(
     run: &crate::runner::compile::RunOutput,
     expected: &[(&str, &str, String)],
     spec_display: &str,
+    stage: &str,
     outcome: &mut ScenarioOutcome,
 ) {
     let mut records = Vec::new();
@@ -137,11 +142,8 @@ fn collect_harness_results(
                 Ok(rec) => records.push(rec),
                 Err(err) => {
                     outcome.diagnostics.push(
-                        Diagnostic::error(
-                            "scenario",
-                            format!("malformed harness result record: {err}"),
-                        )
-                        .with_spec(spec_display),
+                        Diagnostic::error(stage, format!("malformed harness result record: {err}"))
+                            .with_spec(spec_display),
                     );
                 }
             }
@@ -152,7 +154,7 @@ fn collect_harness_results(
         if rec.passed {
             match rec.kind.as_str() {
                 "scenario" => outcome.scenarios_passed += 1,
-                "fuzz" => outcome.fuzz_runs_passed += rec.runs,
+                "fuzz" | "simulate" => outcome.fuzz_runs_passed += rec.runs,
                 _ => {}
             }
         } else {
@@ -166,7 +168,7 @@ fn collect_harness_results(
                 detail.to_string()
             };
             outcome.diagnostics.push(
-                Diagnostic::error("scenario", msg)
+                Diagnostic::error(stage, msg)
                     .with_spec(spec_display)
                     .with_target(&rec.target)
                     .with_line(rec.line)
@@ -189,9 +191,9 @@ fn collect_harness_results(
         };
         outcome.diagnostics.push(
             Diagnostic::error(
-                "scenario",
+                stage,
                 format!(
-                    "scenario/fuzz harness result mismatch (received {} of {} expected record(s)){stderr_note}",
+                    "{stage} harness result mismatch (received {} of {} expected record(s)){stderr_note}",
                     records.len(),
                     expected.len()
                 ),
@@ -199,6 +201,79 @@ fn collect_harness_results(
             .with_spec(spec_display),
         );
     }
+}
+
+/// Aggregated outcome of executing all `#### Simulate` blocks in a spec.
+#[derive(Debug, Clone, Default)]
+pub struct SimulateOutcome {
+    /// Total number of `#### Simulate` seeds executed and passed.
+    pub simulate_seeds_passed: usize,
+    /// Failure diagnostics emitted at `stage = "simulate"`.
+    pub diagnostics: Vec<Diagnostic>,
+}
+
+/// Executes every `#### Simulate` block declared in `spec` against `rs_src` (Stage 9).
+pub fn run_simulate(
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    syn_file: &syn::File,
+    rs_src: &str,
+    spec_display: &str,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+) -> SimulateOutcome {
+    let mut outcome = SimulateOutcome::default();
+    let host_traits = discover_host_traits(syn_file);
+    let host_trait_names: BTreeSet<String> = host_traits.iter().map(|t| t.name.clone()).collect();
+
+    let mut parsed_sims = Vec::new();
+    for spec_fn in &spec.functions {
+        for (sim_idx, sim) in spec_fn.simulate.iter().enumerate() {
+            match parse_simulate_block(spec_fn, sim, sim_idx, module, &host_trait_names) {
+                Ok(parsed) => parsed_sims.push(parsed),
+                Err(msg) => outcome.diagnostics.push(
+                    Diagnostic::error("simulate", msg)
+                        .with_spec(spec_display)
+                        .with_target(&spec_fn.name)
+                        .with_line(spec_fn.line),
+                ),
+            }
+        }
+    }
+
+    if !outcome.diagnostics.is_empty() || parsed_sims.is_empty() {
+        return outcome;
+    }
+
+    let expected: Vec<(&str, &str, String)> = parsed_sims
+        .iter()
+        .map(|s| {
+            (
+                "simulate",
+                s.owner_fn.as_str(),
+                format!("simulate#{}", s.block_index + 1),
+            )
+        })
+        .collect();
+    let harness_src = generate_simulate_harness(&parsed_sims, &host_traits);
+    let has_no_std = file_has_no_std_attr(syn_file);
+
+    let run =
+        match compile_and_run_harness(rs_src, has_no_std, &harness_src, cache_dir, timeout_secs) {
+            Ok(r) => r,
+            Err(msg) => {
+                outcome
+                    .diagnostics
+                    .push(Diagnostic::error("simulate", msg).with_spec(spec_display));
+                return outcome;
+            }
+        };
+
+    let mut stage8_proxy = ScenarioOutcome::default();
+    collect_harness_results(&run, &expected, spec_display, "simulate", &mut stage8_proxy);
+    outcome.simulate_seeds_passed = stage8_proxy.fuzz_runs_passed;
+    outcome.diagnostics = stage8_proxy.diagnostics;
+    outcome
 }
 
 fn file_has_no_std_attr(file: &syn::File) -> bool {

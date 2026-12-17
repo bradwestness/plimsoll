@@ -108,7 +108,7 @@ fn resolve_host_injection(
     ))
 }
 
-fn classify_host_param(
+pub(crate) fn classify_host_param(
     arg: &FnArg,
     generics: &syn::Generics,
     host_traits: &BTreeSet<String>,

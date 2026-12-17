@@ -356,3 +356,149 @@ fn sim_host_and_embedded_runtime_rfc3339_parity() {
         1_767_225_960_000
     );
 }
+
+#[test]
+fn executes_multiseed_simulate_with_prestate_and_local_host_trait() {
+    let spec = r#"# broker/sim
+
+## Permissions
+- Allow: `db`, `clock`, `rng`, `io`
+
+## Behavior
+
+### `run_trial(host: &mut impl SimTrialHost, rounds: u32) -> u32`
+
+#### Simulate (25 seeds, seed_start: 100)
+- Given `clock = "2026-01-01T00:00:00Z"`
+- Given `db["quota"] = "10"`
+- `run_trial(5) == 5`
+- `run_trial(3) >= 3`
+"#;
+
+    let imp = r#"pub trait SimTrialHost {
+    fn now_millis(&self) -> i64;
+    fn next_u64(&mut self) -> u64;
+    fn db_get(&self, key: &str) -> Option<&[u8]>;
+    fn db_put(&mut self, key: &str, value: &[u8]);
+    fn write_stdout(&mut self, text: &str);
+}
+
+pub fn run_trial(host: &mut impl SimTrialHost, rounds: u32) -> u32 {
+    let base: u64 = host
+        .db_get("quota")
+        .and_then(|b| std::str::from_utf8(b).ok())
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0);
+    let mut done = 0u32;
+    for _ in 0..rounds {
+        let roll = host.next_u64() % (base.max(1));
+        host.write_stdout(&format!("{}:{roll}\n", host.now_millis()));
+        host.db_put("last", roll.to_string().as_bytes());
+        done += 1;
+    }
+    done
+}
+"#;
+
+    let report = run_pair(spec, imp);
+    assert!(report.passed, "diags: {:?}", report.diagnostics);
+    assert_eq!(report.summary.simulate_seeds_passed, 25);
+}
+
+#[test]
+fn simulate_reports_failing_seed_and_catches_replay_nondeterminism() {
+    // 1. Deterministic failure on a specific seed reports exact witness["seed"].
+    let seed_fail_spec = r"# test/sim_fail
+
+## Permissions
+- Allow: `rng`
+
+## Behavior
+
+### `draw_mod(host: &mut SimHost) -> u64`
+
+#### Simulate (50 seeds, seed_start: 10)
+- `draw_mod() != 0`
+";
+    let seed_fail_imp = "\
+use plimsoll::sim::SimHost;
+pub fn draw_mod(host: &mut SimHost) -> u64 {
+    host.next_u64() % 5
+}
+";
+    let fail = run_pair(seed_fail_spec, seed_fail_imp);
+    assert!(!fail.passed);
+    assert_eq!(fail.stage, "simulate");
+    let failing_seed = fail.diagnostics[0]
+        .witness
+        .as_ref()
+        .and_then(|w| w.get("seed"))
+        .cloned()
+        .expect("failing seed witness");
+    let seed_num: u64 = failing_seed.parse().expect("numeric seed");
+    assert!(
+        (10..60).contains(&seed_num),
+        "seed out of range: {seed_num}"
+    );
+
+    // 2. Replay determinism gate catches non-deterministic state even when the property itself
+    // passes on both runs of `seed_start`.
+    let nondet_spec = r"# test/sim_nondet
+
+## Permissions
+- Allow: `rng`
+
+## Behavior
+
+### `nondet_counter() -> u64`
+
+#### Simulate (5 seeds, seed_start: 7)
+- `nondet_counter() >= 0`
+";
+    let nondet_imp = "\
+use std::sync::atomic::{AtomicU64, Ordering};
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+pub fn nondet_counter() -> u64 {
+    COUNTER.fetch_add(1, Ordering::Relaxed)
+}
+";
+    let nondet = run_pair(nondet_spec, nondet_imp);
+    assert!(!nondet.passed);
+    assert_eq!(nondet.stage, "simulate");
+    assert!(
+        nondet.diagnostics[0]
+            .message
+            .contains("replay determinism violation on seed 7"),
+        "got: {:?}",
+        nondet.diagnostics
+    );
+    assert_eq!(
+        nondet.diagnostics[0]
+            .witness
+            .as_ref()
+            .and_then(|w| w.get("seed"))
+            .map(String::as_str),
+        Some("7")
+    );
+
+    // 3. `## Expect Failure` matches `stage = "simulate"`.
+    let expect_spec = r"# test/sim_expect
+
+## Permissions
+- Allow: `rng`
+
+## Behavior
+
+### `always_bad(host: &mut SimHost) -> bool`
+
+#### Simulate (3 seeds, seed_start: 1)
+- `always_bad() == true`
+
+## Expect Failure
+- Stage: `simulate`
+- Contains: `seed 1`
+";
+    let expect_imp = "use plimsoll::sim::SimHost;\npub fn always_bad(host: &mut SimHost) -> bool { let _ = host.next_u64(); false }";
+    let exp = run_pair(expect_spec, expect_imp);
+    assert!(exp.passed, "diags: {:?}", exp.diagnostics);
+}

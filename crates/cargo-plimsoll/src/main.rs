@@ -365,6 +365,13 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
         if report.summary.fuzz_runs_passed > 0 {
             let _ = write!(extras, ", {} fuzz run(s)", report.summary.fuzz_runs_passed);
         }
+        if report.summary.simulate_seeds_passed > 0 {
+            let _ = write!(
+                extras,
+                ", {} simulate seed(s)",
+                report.summary.simulate_seeds_passed
+            );
+        }
         println!(
             "Plimsoll verification passed: {} spec(s), {} function(s) proved ({} cache hit(s)), {} FSM(s), {} example row(s){extras}.",
             report.summary.specs_checked,

@@ -444,3 +444,28 @@ fn prev_is_ident_char(raw: &str, idx: usize) -> bool {
         b.is_ascii_alphanumeric() || b == b'_'
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn translates_core_not_precedence_safely_for_comparisons() {
+        assert_eq!(
+            translate_core_expr_to_rust("not x == 5").expect("not eq"),
+            "!( x == 5)"
+        );
+        assert_eq!(
+            translate_core_expr_to_rust("not a == 1 and not b < 2").expect("not and not"),
+            "!( a == 1 )&& !( b < 2)"
+        );
+        assert_eq!(
+            translate_core_expr_to_rust("not (a or b)").expect("not parens"),
+            "!( (a || b))"
+        );
+        assert_eq!(
+            translate_core_expr_to_rust("not flag").expect("not ident"),
+            "!( flag)"
+        );
+    }
+}

@@ -283,7 +283,7 @@ fn parse_single_step(
     }
 }
 
-fn parse_given(expr: &str) -> Result<GivenStep, String> {
+pub(crate) fn parse_given(expr: &str) -> Result<GivenStep, String> {
     if let Some((key, rest)) = parse_bracket_store(expr, "db")? {
         if rest == "is absent" {
             return Ok(GivenStep::DbAbsent { key });

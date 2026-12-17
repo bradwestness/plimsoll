@@ -101,6 +101,9 @@ pub struct VerifySummary {
     /// Number of `#### Fuzz` runs executed and passed.
     #[serde(default)]
     pub fuzz_runs_passed: usize,
+    /// Number of `#### Simulate` seeds executed and passed.
+    #[serde(default)]
+    pub simulate_seeds_passed: usize,
 }
 
 /// Canonical `verifiedmark-report/0.1` verification report.
