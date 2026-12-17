@@ -8,9 +8,10 @@ use clap::{Parser, Subcommand};
 use plimsoll_core::limits::clamp_timeout_secs;
 use plimsoll_core::mcp::{guide_markdown, run_mcp_stdio};
 use plimsoll_core::pipeline::{VerifyOptions, verify_paths};
-use plimsoll_core::smt::z3::{Z3Config, detect_z3, z3_version};
-use plimsoll_core::spec::parse_document;
-use plimsoll_core::{AST_SCHEMA_VERSION, PROFILE_ID};
+use plimsoll_core::smt::z3::{Z3Config, z3_version};
+use plimsoll_core::smt::{Z3ProvisionEnv, resolve_z3};
+use plimsoll_core::spec::{Diagnostic, VerifyReport, VerifySummary, parse_document};
+use plimsoll_core::{AST_SCHEMA_VERSION, PROFILE_ID, REPORT_SCHEMA_VERSION};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -47,8 +48,18 @@ enum PlimsollCommand {
         #[arg(long)]
         sample: bool,
     },
-    /// Inspect local Z3 solver detection and version.
-    Setup,
+    /// Inspect or auto-provision the pinned, SHA-256-verified Z3 solver binary.
+    Setup {
+        /// Inspect local/cached Z3 without downloading.
+        #[arg(long, conflicts_with = "force")]
+        check: bool,
+        /// Force re-downloading the pinned Z3 binary into `~/.plimsoll/tools/z3/`.
+        #[arg(long, conflicts_with = "check")]
+        force: bool,
+        /// Emit structured JSON resolution output.
+        #[arg(long)]
+        json: bool,
+    },
     /// Print the concise Plimsoll Rust Profile authoring guide.
     Guide,
     /// Parse a single `*.rs.v.md` file (or `-` for stdin) and emit `verifiedmark-ast/0.1` JSON.
@@ -79,6 +90,9 @@ enum PlimsollCommand {
         /// Disable on-disk `.plimsoll-cache/` lookup and persistence.
         #[arg(long)]
         no_cache: bool,
+        /// Do not auto-download Z3 if missing locally.
+        #[arg(long)]
+        no_download: bool,
     },
     /// Start the stdio JSON-RPC 2.0 VerifiedMark MCP oracle server.
     Mcp,
@@ -103,19 +117,46 @@ fn main() -> ExitCode {
 fn run(cmd: PlimsollCommand) -> Result<bool, String> {
     match cmd {
         PlimsollCommand::Init { path, sample } => run_init(&path, sample),
-        PlimsollCommand::Setup => run_setup(),
+        PlimsollCommand::Setup { check, force, json } => run_setup(check, force, json),
         PlimsollCommand::Guide => {
             println!("{}", guide_markdown());
             Ok(true)
         }
         PlimsollCommand::Parse { file } => run_parse(&file),
-        PlimsollCommand::Check { paths, json } => run_verify(&paths, json, true, 15, true),
+        PlimsollCommand::Check { paths, json } => run_verify(
+            &paths,
+            VerifyCliOptions {
+                format: if json {
+                    OutputFormat::Json
+                } else {
+                    OutputFormat::Human
+                },
+                mode: VerifyMode::CheckOnly,
+                timeout: 15,
+                no_cache: true,
+                no_download: true,
+            },
+        ),
         PlimsollCommand::Verify {
             paths,
             json,
             timeout,
             no_cache,
-        } => run_verify(&paths, json, false, timeout, no_cache),
+            no_download,
+        } => run_verify(
+            &paths,
+            VerifyCliOptions {
+                format: if json {
+                    OutputFormat::Json
+                } else {
+                    OutputFormat::Human
+                },
+                mode: VerifyMode::Full,
+                timeout,
+                no_cache,
+                no_download,
+            },
+        ),
         PlimsollCommand::Mcp => {
             let stdin = io::stdin();
             let stdout = io::stdout();
@@ -168,15 +209,60 @@ fn run_init(root: &Path, sample: bool) -> Result<bool, String> {
     Ok(true)
 }
 
-fn run_setup() -> Result<bool, String> {
-    let Some(bin) = detect_z3() else {
-        return Err(
-            "z3 was not found on PATH or via PLIMSOLL_Z3. Install Z3 (e.g. `brew install z3` or `apt install z3`).".to_string(),
+fn run_setup(check_only: bool, force_install: bool, as_json: bool) -> Result<bool, String> {
+    let env = Z3ProvisionEnv::from_system();
+    let mut stderr = io::stderr();
+    let status_writer: Option<&mut dyn io::Write> = if as_json { None } else { Some(&mut stderr) };
+    let mut result = resolve_z3(!check_only, force_install, status_writer, &env);
+
+    let mut detected_version = None;
+    if result.success
+        && let Some(bin) = &result.executable_path
+    {
+        match z3_version(bin) {
+            Ok(ver) => detected_version = Some(ver),
+            Err(err) => {
+                result.success = false;
+                result.error = Some(format!(
+                    "resolved Z3 binary '{}' failed health check: {err}",
+                    bin.display()
+                ));
+            }
+        }
+    }
+
+    if as_json {
+        let payload = serde_json::json!({
+            "success": result.success,
+            "executable_path": result.executable_path,
+            "source": result.source,
+            "pinned_version": result.pinned_version,
+            "detected_version": detected_version,
+            "error": result.error,
+        });
+        let pretty = serde_json::to_string_pretty(&payload).map_err(|e| e.to_string())?;
+        println!("{pretty}");
+    } else if result.success
+        && let Some(bin) = &result.executable_path
+    {
+        let ver_suffix = detected_version
+            .as_deref()
+            .map(|v| format!(" ({v})"))
+            .unwrap_or_default();
+        println!(
+            "OK    Z3 ready ({}): {}{ver_suffix}",
+            result.source,
+            bin.display()
         );
-    };
-    let ver = z3_version(&bin).map_err(|e| e.to_string())?;
-    println!("Z3 detected: {} ({ver})", bin.display());
-    Ok(true)
+    } else {
+        let msg = result
+            .error
+            .as_deref()
+            .unwrap_or("Z3 solver could not be resolved.");
+        eprintln!("FAIL  [solver] {msg}");
+    }
+
+    Ok(result.success)
 }
 
 fn run_parse(file: &str) -> Result<bool, String> {
@@ -204,20 +290,65 @@ fn run_parse(file: &str) -> Result<bool, String> {
     Ok(parsed.passed())
 }
 
-fn run_verify(
-    paths: &[PathBuf],
-    as_json: bool,
-    check_only: bool,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OutputFormat {
+    Human,
+    Json,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum VerifyMode {
+    CheckOnly,
+    Full,
+}
+
+#[derive(Debug, Clone, Copy)]
+struct VerifyCliOptions {
+    format: OutputFormat,
+    mode: VerifyMode,
     timeout: u32,
     no_cache: bool,
-) -> Result<bool, String> {
-    let clamped = clamp_timeout_secs(timeout);
+    no_download: bool,
+}
+
+fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, String> {
+    let clamped = clamp_timeout_secs(cli_opts.timeout);
+    let as_json = cli_opts.format == OutputFormat::Json;
+    let check_only = cli_opts.mode == VerifyMode::CheckOnly;
     let mut z3 = Z3Config {
         timeout_secs: clamped,
         ..Z3Config::default()
     };
-    if no_cache {
+    if cli_opts.no_cache {
         z3.cache_dir = None;
+    }
+    if !check_only {
+        let env = Z3ProvisionEnv::from_system();
+        let mut stderr = io::stderr();
+        let status_writer: Option<&mut dyn io::Write> =
+            if as_json { None } else { Some(&mut stderr) };
+        let resolved = resolve_z3(!cli_opts.no_download, false, status_writer, &env);
+        if let Some(bin) = resolved.executable_path {
+            z3.binary = bin;
+        } else {
+            let msg = resolved
+                .error
+                .unwrap_or_else(|| "Z3 solver is unavailable.".to_string());
+            if as_json {
+                let report = VerifyReport {
+                    schema_version: REPORT_SCHEMA_VERSION.to_string(),
+                    profile: PROFILE_ID.to_string(),
+                    passed: false,
+                    stage: "proof".to_string(),
+                    diagnostics: vec![Diagnostic::error("proof", msg)],
+                    summary: VerifySummary::default(),
+                };
+                let out = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
+                println!("{out}");
+                return Ok(false);
+            }
+            return Err(msg);
+        }
     }
     let opts = VerifyOptions { z3, check_only };
     let report = verify_paths(paths, &opts).map_err(|e| e.to_string())?;

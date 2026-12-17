@@ -69,9 +69,13 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 
 ## Quick Start
 
-Requires **stable Rust (Edition 2024 / 1.85+)** and [`z3`](https://github.com/Z3Prover/z3) on `PATH` (or `PLIMSOLL_Z3=/path/to/z3`).
+Requires **stable Rust (Edition 2024 / 1.89+)**. `cargo plimsoll setup` and `cargo plimsoll verify` automatically detect an existing [`z3`](https://github.com/Z3Prover/z3) binary (`PLIMSOLL_Z3` or `PATH`) or download and SHA-256-verify the pinned official Z3 `5.4.1` release into `~/.plimsoll/tools/z3/` across Linux, macOS, and Windows (x64 & ARM64). Set `PLIMSOLL_NO_DOWNLOAD=1` (or pass `--check` / `--no-download`) for strictly offline environments.
 
 ```bash
+# Optional: pre-provision or inspect the pinned Z3 binary
+cargo run -p cargo-plimsoll -- plimsoll setup
+
+# Full workspace verification
 ./scripts/check-file-sizes.sh
 cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings

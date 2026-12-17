@@ -1,19 +1,26 @@
 //! Contract AST, `syn` → SMT-LIB2 lowering, Mermaid `stateDiagram-v2` FSM verifier,
 //! and SHA-256 disk-cached Z3 solver runner.
 
+pub mod archive;
 pub mod calls;
 pub mod contract_lower;
+pub(crate) mod download;
 pub mod expr;
 pub mod fsm;
 pub mod lexer;
 pub mod lower;
+pub mod manifest;
 pub mod ops;
 pub mod pattern;
+pub mod policy;
+pub mod provision;
 pub mod types;
 pub mod value;
 pub mod verify;
 pub mod z3;
 
 pub use fsm::verify_state_machine;
+pub use manifest::{PINNED_Z3_VERSION, Z3Arch, Z3Platform, Z3ReleaseAsset};
+pub use provision::{Z3ProvisionEnv, Z3ResolutionResult, Z3ResolutionSource, resolve_z3};
 pub use verify::{ProofOutcome, verify_function};
 pub use z3::{ProofCache, Z3Config, Z3Verdict, detect_z3};

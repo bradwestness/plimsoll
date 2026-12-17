@@ -8,6 +8,8 @@ use std::process::{Command, Stdio};
 use sha2::{Digest, Sha256};
 
 use crate::PlimsollError;
+use crate::smt::manifest::normalize_non_empty_path;
+use crate::smt::provision::{Z3ProvisionEnv, resolve_z3};
 
 /// Configuration for Z3 execution and proof caching.
 #[derive(Debug, Clone)]
@@ -20,14 +22,35 @@ pub struct Z3Config {
     pub cache_dir: Option<PathBuf>,
 }
 
-impl Default for Z3Config {
-    fn default() -> Self {
+impl Z3Config {
+    /// Builds a [`Z3Config`] from an explicit [`Z3ProvisionEnv`], failing closed when
+    /// `PLIMSOLL_Z3` is set to a non-empty invalid or non-executable path instead of
+    /// falling back to `PATH`.
+    pub fn from_env(env: &Z3ProvisionEnv) -> Self {
+        let binary = detect_z3_with_env(env).unwrap_or_else(|| {
+            invalid_env_override_path(env).unwrap_or_else(|| PathBuf::from("z3"))
+        });
         Self {
-            binary: detect_z3().unwrap_or_else(|| PathBuf::from("z3")),
+            binary,
             timeout_secs: 15,
             cache_dir: Some(PathBuf::from(".plimsoll-cache")),
         }
     }
+}
+
+impl Default for Z3Config {
+    fn default() -> Self {
+        Self::from_env(&Z3ProvisionEnv::from_system())
+    }
+}
+
+fn invalid_env_override_path(env: &Z3ProvisionEnv) -> Option<PathBuf> {
+    let raw = env
+        .env_z3_path
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())?;
+    Some(normalize_non_empty_path(raw).unwrap_or_default())
 }
 
 /// Result of discharging a single SMT-LIB2 obligation in Z3.
@@ -89,41 +112,29 @@ impl ProofCache {
     }
 }
 
-/// Locates `z3` via `PLIMSOLL_Z3` or `PATH` (including Homebrew on Linux/macOS).
+/// Locates `z3` using an explicit [`Z3ProvisionEnv`] (`PLIMSOLL_Z3` -> `PATH` -> managed cache)
+/// without downloading, failing closed when `PLIMSOLL_Z3` is set to a non-empty invalid or
+/// non-executable path.
+pub fn detect_z3_with_env(env: &Z3ProvisionEnv) -> Option<PathBuf> {
+    resolve_z3(false, false, None, env).executable_path
+}
+
+/// Locates `z3` via `PLIMSOLL_Z3`, `PATH` (including Homebrew on Linux/macOS),
+/// or the managed Plimsoll tool cache (`~/.plimsoll/tools/z3/`).
+///
+/// Fails closed (returns `None`) when `PLIMSOLL_Z3` is set to a non-empty value that does not
+/// resolve to a usable executable file.
 pub fn detect_z3() -> Option<PathBuf> {
-    if let Ok(env_path) = std::env::var("PLIMSOLL_Z3")
-        && !env_path.trim().is_empty()
-    {
-        let p = PathBuf::from(env_path.trim());
-        if p.is_file() {
-            return Some(p);
-        }
-    }
-    if Command::new("z3")
-        .arg("--version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .is_ok_and(|s| s.success())
-    {
-        return Some(PathBuf::from("z3"));
-    }
-    for candidate in [
-        "/home/linuxbrew/.linuxbrew/bin/z3",
-        "/opt/homebrew/bin/z3",
-        "/usr/local/bin/z3",
-        "/usr/bin/z3",
-    ] {
-        let p = Path::new(candidate);
-        if p.is_file() {
-            return Some(p.to_path_buf());
-        }
-    }
-    None
+    detect_z3_with_env(&Z3ProvisionEnv::from_system())
 }
 
 /// Returns the version string reported by `z3 --version`.
 pub fn z3_version(binary: &Path) -> Result<String, PlimsollError> {
+    if binary.as_os_str().is_empty() {
+        return Err(PlimsollError::Z3(
+            "Z3 binary path is empty (check PLIMSOLL_Z3).".to_string(),
+        ));
+    }
     let out = Command::new(binary)
         .arg("--version")
         .output()
@@ -148,6 +159,13 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
         return Ok(Z3Verdict::Proved { cached: true });
     }
 
+    if cfg.binary.as_os_str().is_empty() {
+        return Err(PlimsollError::Z3(
+            "Z3 binary path is empty (check PLIMSOLL_Z3). Run 'cargo plimsoll setup', install z3 on PATH, or set PLIMSOLL_Z3."
+                .to_string(),
+        ));
+    }
+
     let timeout_arg = format!("-T:{}", cfg.timeout_secs.max(1));
     let mut child = Command::new(&cfg.binary)
         .args(["-in", "-smt2", &timeout_arg])
@@ -157,7 +175,7 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
         .spawn()
         .map_err(|e| {
             PlimsollError::Z3(format!(
-                "failed to launch Z3 ('{}'): {e}. Install z3 or set PLIMSOLL_Z3.",
+                "failed to launch Z3 ('{}'): {e}. Run 'cargo plimsoll setup', install z3 on PATH, or set PLIMSOLL_Z3.",
                 cfg.binary.display()
             ))
         })?;
