@@ -508,3 +508,32 @@ fn verifies_escapes_string_predicates_and_removed_dep_aliases() {
     let srep = verify_paths(&[str_dir.path().to_path_buf()], &opts).unwrap();
     assert!(srep.passed, "diags: {:?}", srep.diagnostics);
 }
+
+#[test]
+fn validates_report_digests_field() {
+    use std::collections::BTreeMap;
+    let hex = "0123456789abcdef".repeat(4);
+    for valid in [format!("sha256:{hex}"), format!("blake3:{hex}")] {
+        let mut digests = BTreeMap::new();
+        digests.insert("pricing.rs.v.md".to_string(), valid.clone());
+        let mut report = plimsoll_core::spec::VerifyReport::tool_error("err");
+        report.digests = Some(digests);
+        assert!(report.validate().is_ok(), "expected valid digest: {valid}");
+    }
+    for (k, v) in [
+        ("", format!("sha256:{hex}")),
+        ("a.rs.v.md", format!("md5:{hex}")),
+        ("a.rs.v.md", format!("sha256:{}", hex.to_uppercase())),
+        ("a.rs.v.md", "sha256:deadbeef".to_string()),
+        ("a.rs.v.md", hex),
+    ] {
+        let mut digests = BTreeMap::new();
+        digests.insert(k.to_string(), v.clone());
+        let mut report = plimsoll_core::spec::VerifyReport::tool_error("err");
+        report.digests = Some(digests);
+        assert!(
+            report.validate().is_err(),
+            "expected invalid digest ({k:?} => {v:?})"
+        );
+    }
+}
