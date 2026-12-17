@@ -1,6 +1,6 @@
-# harbor/shell
+# harbor/service
 
-Capability-confined stateful business logic for Harbor Checkout (verified via Scenarios & Simulate).
+Capability-confined stateful service specs for Harbor Checkout (verified via Scenarios & Simulate).
 
 ## Permissions
 - Only: `alloc, db, fs, http, clock, rng, io`

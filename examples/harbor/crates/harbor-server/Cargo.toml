@@ -1,6 +1,6 @@
 [package]
 name = "harbor-server"
-description = "Thin HTTP/1.1 server adapter over Plimsoll-verified harbor-core and harbor-shell"
+description = "Thin HTTP/1.1 server adapter over Plimsoll-verified harbor-core and harbor-service"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 harbor-core = { path = "../harbor-core" }
-harbor-shell = { path = "../harbor-shell" }
+harbor-service = { path = "../harbor-service" }
 
 [dev-dependencies]
 plimsoll = { workspace = true }

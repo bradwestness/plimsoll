@@ -13,7 +13,7 @@
 
 > *"Keep your Cargo above the Plimsoll line."*
 
-Humans author and review concise **`*.rs.v.md`** specifications declaring capabilities, contracts, panic-freedom limits, Mermaid state machines, and executable examples. Implementations live in plain paired **`<module>.rs`** files with **zero runtime dependency on `plimsoll`** (verified core crates are collapsed in PR diffs via `.gitattributes` `linguist-generated=true`), and Plimsoll's `syn` capability analyzer + **Z3** + native `cargo test` verify every rule mechanically on 100% stable Rust.
+Humans author and review concise **`*.rs.v.md`** specifications declaring capabilities, contracts, panic-freedom limits, Mermaid state machines, and executable examples. Implementations live in plain paired **`<module>.rs`** files with **zero runtime dependency on `plimsoll`** (verified implementation files are collapsed in PR diffs via `.gitattributes` `linguist-generated=true`), and Plimsoll's `syn` capability analyzer + **Z3** + native `cargo test` verify every rule mechanically on 100% stable Rust.
 
 ## Quick Example (`examples/mini-redis`)
 
@@ -65,8 +65,8 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 | **`plimsoll-macros`** | Proc-macro crate backing `plimsoll::spec_tests!`. |
 | **`plimsoll-core`** | Full `*.rs.v.md` parser, monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest & `Cargo.toml`/`Cargo.lock` dependency auditor, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8/9 `#### Scenario:` / `#### Fuzz` / `#### Simulate` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
 | **`cargo-plimsoll`** | Cargo subcommand (`cargo plimsoll init \| setup \| guide \| check \| parse \| verify \| mcp`). |
-| **`examples/mini-redis`** | Minimal `#![no_std]` verified core (`frame`, `connection` FSM, `store` quota & TTL) + thin TCP shell. |
-| **`examples/harbor`** | Full-stack 3-crate **Harbor Checkout** reference service where every crate uses Plimsoll: `#![no_std]` `harbor-core` (payload `enum`s, `?`/`From`, `## Invariants`, 6-state FSM, `&[u8]`/`&str`, `#### Fuzz`), zero-dep `harbor-shell` (trait-injected `#### Scenario:` & 40-seed `#### Simulate`), and `harbor-server` (crate `## Dependencies` audit, Z3-proved HTTP router, and loopback HTTP/1.1 tests). |
+| **`examples/mini-redis`** | Minimal `#![no_std]` pure specs (`frame`, `connection` FSM, `store` quota & TTL) + thin TCP server adapter. |
+| **`examples/harbor`** | Full-stack 3-crate **Harbor Checkout** reference application where every crate uses Plimsoll: `#![no_std]` `harbor-core` (payload `enum`s, `?`/`From`, `## Invariants`, 6-state FSM, `&[u8]`/`&str`, `#### Fuzz`), `harbor-service` (capability-trait-injected `#### Scenario:` & 40-seed `#### Simulate`), and `harbor-server` (crate `## Dependencies` audit, cross-crate Z3-proved HTTP router, and loopback HTTP/1.1 tests). |
 
 ## Quick Start
 

@@ -1,4 +1,4 @@
-//! Pure `#![no_std]` verified core for the **Plimsoll `mini-redis`** example.
+//! Pure `#![no_std]` verified specs for the **Plimsoll `mini-redis`** example.
 //!
 //! Notice that this crate has **zero** runtime dependencies—not even on `plimsoll`.
 //! Every module is paired directly with a sibling `*.rs.v.md` VerifiedMark specification

@@ -143,7 +143,7 @@ impl ImportedScope {
     }
 }
 
-/// Deterministic cache and cycle detector for cross-module verified core resolution.
+/// Deterministic cache and cycle detector for cross-module verified spec resolution.
 #[derive(Debug, Default)]
 pub struct VerifiedRegistry {
     /// Successfully verified modules keyed by canonical `.rs.v.md` path.
@@ -156,7 +156,7 @@ pub struct VerifiedRegistry {
 
 impl VerifiedRegistry {
     /// Builds an [`ImportedScope`] for `caller_spec_path` by inspecting `syn_file`'s `use`
-    /// statements and qualified paths, verifying any referenced verified core specs on demand.
+    /// statements and qualified paths, verifying any referenced specs on demand.
     pub fn build_imported_scope(
         &mut self,
         caller_spec_path: &Path,

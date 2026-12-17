@@ -1,9 +1,9 @@
-//! Concrete in-memory host adapter bridging [`harbor_shell`] traits for `harbor-server`.
+//! Concrete in-memory capability adapter bridging [`harbor_service`] traits for `harbor-server`.
 
 use std::collections::BTreeMap;
 
-use harbor_shell::checkout::CheckoutHost;
-use harbor_shell::retry::RetryHost;
+use harbor_service::checkout::CheckoutHost;
+use harbor_service::retry::RetryHost;
 
 /// In-memory capability host backing `harbor-server` (zero `plimsoll` runtime dependency).
 #[derive(Debug, Clone)]

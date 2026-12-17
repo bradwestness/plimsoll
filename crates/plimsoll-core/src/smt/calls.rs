@@ -452,7 +452,7 @@ pub fn lower_macro(ctx: &mut LowerCtx<'_>, mac: &syn::Macro) -> Result<(), Strin
             Ok(())
         }
         _ => Err(format!(
-            "unsupported macro `{name}!` in verified core (fail-closed)"
+            "unsupported macro `{name}!` in verified module (fail-closed)"
         )),
     }
 }

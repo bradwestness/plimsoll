@@ -1,12 +1,12 @@
 [package]
-name = "harbor-shell"
-description = "Zero-dependency capability-confined stateful shell verified by Plimsoll Scenarios and Simulate"
+name = "harbor-service"
+description = "Capability-confined stateful service workflows verified by Plimsoll Scenarios and Simulate"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 publish = false
 
-# Depends only on our verified `#![no_std]` pure core; local capability traits bridge onto SimHost during verification.
+# Depends only on our verified `#![no_std]` pure specs; capability traits bridge onto SimHost during verification.
 [dependencies]
 harbor-core = { path = "../harbor-core" }
 

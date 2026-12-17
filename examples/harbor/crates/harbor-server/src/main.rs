@@ -1,4 +1,4 @@
-//! Thin HTTP/1.1 server adapter over Plimsoll-verified [`harbor_core`], [`harbor_shell`],
+//! Thin HTTP/1.1 server adapter over Plimsoll-verified [`harbor_core`], [`harbor_service`],
 //! and [`router`].
 
 mod host;
@@ -10,8 +10,8 @@ use std::net::{TcpListener, TcpStream};
 use harbor_core::lifecycle::{OrderEvent, OrderState, is_terminal, transition};
 use harbor_core::money::{Discount, build_invoice};
 use harbor_core::wire::{is_safe_order_id, is_valid_webhook_frame};
-use harbor_shell::checkout::{checkout_order, refund_order};
-use harbor_shell::retry::schedule_retry;
+use harbor_service::checkout::{checkout_order, refund_order};
+use harbor_service::retry::schedule_retry;
 
 use crate::host::InMemoryHarborHost;
 use crate::router::{Route, classify_route, is_valid_checkout_target};
@@ -19,7 +19,7 @@ use crate::router::{Route, classify_route, is_valid_checkout_target};
 #[cfg(test)]
 plimsoll::spec_tests!("src/router.rs.v.md", crate::router);
 
-/// Dispatches one HTTP request `(method, path, body)` through verified core & shell modules.
+/// Dispatches one HTTP request `(method, path, body)` through verified pure & service specs.
 pub fn handle_http_request(
     host: &mut InMemoryHarborHost,
     method: &str,
