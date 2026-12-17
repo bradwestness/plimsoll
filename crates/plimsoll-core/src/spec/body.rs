@@ -142,6 +142,9 @@ impl BodyState {
                             return None;
                         }
                     }
+                    return Some(format!(
+                        "unsupported Scenario bullet '- {body}'; expected '- Given', '- When', or '- Then'"
+                    ));
                 }
                 None
             }

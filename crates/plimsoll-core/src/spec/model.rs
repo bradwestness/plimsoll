@@ -95,6 +95,12 @@ pub struct VerifySummary {
     pub state_machines_verified: usize,
     /// Number of inline example table rows found.
     pub example_rows: usize,
+    /// Number of `#### Scenario:` blocks executed and passed.
+    #[serde(default)]
+    pub scenarios_passed: usize,
+    /// Number of `#### Fuzz` runs executed and passed.
+    #[serde(default)]
+    pub fuzz_runs_passed: usize,
 }
 
 /// Canonical `verifiedmark-report/0.1` verification report.

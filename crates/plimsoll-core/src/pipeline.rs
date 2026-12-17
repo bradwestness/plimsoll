@@ -194,8 +194,54 @@ fn verify_single_spec(
 
     // Stage 6: proof (Z3 contracts + invariants + overflow + panic-freedom + Mermaid FSMs)
     run_proof_stage(&spec, &module, &display, opts, &mut spec_diags, summary)?;
+    if spec_diags.is_empty() {
+        // Stage 8: scenario (stateful `#### Scenario:` against SimHost & bounded seeded `#### Fuzz`)
+        run_stage8(
+            &spec,
+            &module,
+            &syn_file,
+            &rs_src,
+            &display,
+            opts,
+            &mut spec_diags,
+            summary,
+        );
+    }
+
     finalize_expect_failure(&spec, &display, spec_diags, out_diags);
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_stage8(
+    spec: &crate::spec::SpecDocument,
+    module: &crate::analyzer::ParsedModule,
+    syn_file: &syn::File,
+    rs_src: &str,
+    display: &str,
+    opts: &VerifyOptions,
+    spec_diags: &mut Vec<Diagnostic>,
+    summary: &mut VerifySummary,
+) {
+    let has_stage8 = spec
+        .functions
+        .iter()
+        .any(|f| !f.scenarios.is_empty() || !f.fuzz.is_empty());
+    if !has_stage8 {
+        return;
+    }
+    let outcome = crate::runner::run_scenarios_and_fuzz(
+        spec,
+        module,
+        syn_file,
+        rs_src,
+        display,
+        opts.z3.cache_dir.as_deref(),
+        opts.z3.timeout_secs,
+    );
+    summary.scenarios_passed += outcome.scenarios_passed;
+    summary.fuzz_runs_passed += outcome.fuzz_runs_passed;
+    spec_diags.extend(outcome.diagnostics);
 }
 
 fn run_proof_stage(
@@ -213,7 +259,11 @@ fn run_proof_stage(
         .collect();
 
     for spec_fn in &spec.functions {
-        if fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty() {
+        let has_stage8_only = spec_fn.contracts.is_empty()
+            && (!spec_fn.scenarios.is_empty() || !spec_fn.fuzz.is_empty());
+        if (fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty())
+            || has_stage8_only
+        {
             continue;
         }
         if let Some(impl_fn) = module.functions.get(&spec_fn.name) {
