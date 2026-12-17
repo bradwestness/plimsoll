@@ -7,6 +7,9 @@ members = [
     "crates/cargo-plimsoll",
     "examples/mini-redis/crates/mini-redis-core",
     "examples/mini-redis/crates/mini-redis-server",
+    "examples/harbor/crates/harbor-core",
+    "examples/harbor/crates/harbor-shell",
+    "examples/harbor/crates/harbor-server",
 ]
 
 [workspace.package]

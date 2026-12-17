@@ -11,4 +11,3 @@ Forward-looking priorities for **Plimsoll** (`verifiedmark-rust/0.1`). Shipped w
 ## Later
 - **`Pointer width: portable` Dual-Width Proofs:** Automatically discharge `usize`/`isize` proof obligations across both 32-bit (`wasm32`) and 64-bit targets in one pass.
 - **Bounded Loop Invariants & `forall` Quantifiers:** Verify bounded `for i in 0..n` loops over fixed arrays `[T; N]` and slices `&[T]`.
-- **Full-Stack Web Sample (`samples/harbor-api`):** End-to-end reference workspace pairing a `#![no_std]` Plimsoll core, trait-injected capability shell, and thin Axum HTTP adapter.

@@ -3,7 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use syn::{Expr, ExprMatch, PatRange, RangeLimits};
+use syn::parse::{Parse, ParseStream};
+use syn::{Arm, Expr, ExprMatch, Pat, PatRange, RangeLimits, Token};
 
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::emit_int_cmp;
@@ -11,6 +12,70 @@ use crate::smt::pat_match::match_pat;
 use crate::smt::types::RustType;
 use crate::smt::value::SmtVal;
 use crate::spec::OverflowMode;
+
+struct MatchesMacroArgs {
+    expr: Expr,
+    pat: Pat,
+    guard: Option<(Token![if], Box<Expr>)>,
+}
+
+impl Parse for MatchesMacroArgs {
+    fn parse(input: ParseStream<'_>) -> syn::Result<Self> {
+        let expr: Expr = input.parse()?;
+        let _: Token![,] = input.parse()?;
+        let pat = Pat::parse_multi_with_leading_vert(input)?;
+        let guard = if input.peek(Token![if]) {
+            let if_tok: Token![if] = input.parse()?;
+            let guard_expr: Expr = input.parse()?;
+            Some((if_tok, Box::new(guard_expr)))
+        } else {
+            None
+        };
+        let _ = input.parse::<Option<Token![,]>>()?;
+        if !input.is_empty() {
+            return Err(input.error("unexpected trailing tokens in `matches!`"));
+        }
+        Ok(Self { expr, pat, guard })
+    }
+}
+
+/// Lowers `matches!(expr, pat [if guard])` by desugaring it to `match expr { pat [if guard] => true, _ => false }`.
+pub fn lower_matches_macro(ctx: &mut LowerCtx<'_>, mac: &syn::Macro) -> Result<SmtVal, String> {
+    let args: MatchesMacroArgs = mac
+        .parse_body()
+        .map_err(|e| format!("failed to parse `matches!` body: {e}"))?;
+    let true_expr: Expr = syn::parse_str("true").map_err(|e| e.to_string())?;
+    let false_expr: Expr = syn::parse_str("false").map_err(|e| e.to_string())?;
+    let wild_pat: Pat = Pat::Wild(syn::PatWild {
+        attrs: Vec::new(),
+        underscore_token: syn::token::Underscore::default(),
+    });
+    let synth = ExprMatch {
+        attrs: Vec::new(),
+        match_token: syn::token::Match::default(),
+        expr: Box::new(args.expr),
+        brace_token: syn::token::Brace::default(),
+        arms: vec![
+            Arm {
+                attrs: Vec::new(),
+                pat: args.pat,
+                guard: args.guard,
+                fat_arrow_token: syn::token::FatArrow::default(),
+                body: Box::new(true_expr),
+                comma: Some(syn::token::Comma::default()),
+            },
+            Arm {
+                attrs: Vec::new(),
+                pat: wild_pat,
+                guard: None,
+                fat_arrow_token: syn::token::FatArrow::default(),
+                body: Box::new(false_expr),
+                comma: None,
+            },
+        ],
+    };
+    lower_match(ctx, &synth, Some(&RustType::Bool))
+}
 
 struct ArmOutcome {
     cond: String,
