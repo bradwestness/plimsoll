@@ -11,6 +11,9 @@ Self-verified decision functions for Z3 solver timeout clamping and monotonic pa
 - `MIN_SIM_SEEDS = 1`
 - `MAX_SIM_SEEDS = 10000`
 - `MAX_SIM_SEED_END = 9223372036854775807`
+- `MIN_FUZZ_RUNS = 1`
+- `MAX_FUZZ_RUNS = 10000`
+- `MAX_FUZZ_LEN = 4096`
 
 ## Limits
 - Overflow: checked
@@ -32,6 +35,10 @@ Clamps a user-requested Z3 timeout in seconds into `[MIN_TIMEOUT_SECS, MAX_TIMEO
 | 0 | 1 |
 | 15 | 15 |
 | 999 | 300 |
+
+#### Fuzz (32 runs, `requested`: int(0..=1000))
+- `result >= 1 and result <= 300`
+- `clamp_timeout_secs(result) == result`
 
 ### `can_tighten_panic_mode(parent_forbid: bool, child_forbid: bool) -> bool`
 
@@ -63,3 +70,45 @@ Returns `true` if and only if `seeds` is within `[MIN_SIM_SEEDS, MAX_SIM_SEEDS]`
 | 10001 | 1 | false |
 | 2 | 9223372036854775807 | false |
 | 1 | 9223372036854775807 | true |
+
+### `is_valid_fuzz_runs(runs: u64) -> bool`
+
+Returns `true` if and only if `runs` is within `[MIN_FUZZ_RUNS, MAX_FUZZ_RUNS]`.
+
+- When `runs < MIN_FUZZ_RUNS or runs > MAX_FUZZ_RUNS`, returns `result == false`
+- When `MIN_FUZZ_RUNS <= runs <= MAX_FUZZ_RUNS`, returns `result == true`
+
+| runs | returns |
+| --- | --- |
+| 0 | false |
+| 1 | true |
+| 10000 | true |
+| 10001 | false |
+
+### `is_valid_fuzz_len_range(lo: u64, hi: u64) -> bool`
+
+Returns `true` if and only if `lo <= hi` and `hi <= MAX_FUZZ_LEN`.
+
+- When `lo > hi or hi > MAX_FUZZ_LEN`, returns `result == false`
+- When `lo <= hi and hi <= MAX_FUZZ_LEN`, returns `result == true`
+
+| lo | hi | returns |
+| --- | --- | --- |
+| 0 | 32 | true |
+| 16 | 16 | true |
+| 32 | 16 | false |
+| 0 | 4096 | true |
+| 0 | 4097 | false |
+
+### `is_valid_fuzz_int_range(lo: i64, hi: i64) -> bool`
+
+Returns `true` if and only if `lo <= hi`.
+
+- When `lo > hi`, returns `result == false`
+- When `lo <= hi`, returns `result == true`
+
+| lo | hi | returns |
+| --- | --- | --- |
+| -10 | 10 | true |
+| 5 | 5 | true |
+| 10 | -10 | false |

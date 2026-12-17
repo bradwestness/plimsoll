@@ -1,0 +1,316 @@
+//! `rustc` compilation and timeout-bounded execution for Stage 8 scenario/fuzz harnesses.
+
+use std::ffi::OsString;
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use tempfile::TempDir;
+
+use crate::limits::clamp_timeout_secs;
+use crate::runner::sim_runtime::EMBEDDED_PLIMSOLL_SIM_LIB;
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
+/// Captured execution output of a compiled Stage 8 harness binary.
+#[derive(Debug, Clone)]
+pub struct RunOutput {
+    /// Whether the harness process exited with code `0`.
+    pub success: bool,
+    /// Captured UTF-8 stdout.
+    pub stdout: String,
+    /// Captured UTF-8 stderr.
+    pub stderr: String,
+}
+
+/// Compiles `rs_src` + `harness_src` with `rustc --edition 2024` and executes the binary.
+pub fn compile_and_run_harness(
+    rs_src: &str,
+    has_no_std_attr: bool,
+    harness_src: &str,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+) -> Result<RunOutput, String> {
+    let rustc = rustc_binary();
+    let rustc_ver = query_rustc_version(&rustc)?;
+    let work = TempDir::new().map_err(|e| format!("failed to create runner temp dir: {e}"))?;
+
+    let plimsoll_rlib = ensure_sim_rlib(&rustc, &rustc_ver, cache_dir, work.path())?;
+    let target_rlib =
+        compile_target_rlib(&rustc, rs_src, has_no_std_attr, &plimsoll_rlib, work.path())?;
+    let bin_path = compile_harness_bin(
+        &rustc,
+        harness_src,
+        &plimsoll_rlib,
+        &target_rlib,
+        work.path(),
+    )?;
+
+    let limit = Duration::from_secs(u64::from(clamp_timeout_secs(timeout_secs)));
+    run_with_timeout(&bin_path, limit)
+}
+
+fn rustc_binary() -> OsString {
+    std::env::var_os("RUSTC").unwrap_or_else(|| OsString::from("rustc"))
+}
+
+fn query_rustc_version(rustc: &OsString) -> Result<String, String> {
+    let out = Command::new(rustc)
+        .arg("-V")
+        .output()
+        .map_err(|e| format!("failed to invoke rustc ({}): {e}", rustc.to_string_lossy()))?;
+    if !out.status.success() {
+        return Err(format!(
+            "rustc -V failed: {}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+fn ensure_sim_rlib(
+    rustc: &OsString,
+    rustc_ver: &str,
+    cache_dir: Option<&Path>,
+    work_dir: &Path,
+) -> Result<PathBuf, String> {
+    let mut hasher = Sha256::new();
+    hasher.update(rustc_ver.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(std::env::consts::OS.as_bytes());
+    hasher.update(b"/");
+    hasher.update(std::env::consts::ARCH.as_bytes());
+    hasher.update(b"\n");
+    hasher.update(EMBEDDED_PLIMSOLL_SIM_LIB.as_bytes());
+    let digest = format!("{:x}", hasher.finalize());
+    let short = &digest[..16];
+
+    let dest_dir = match cache_dir {
+        Some(dir) => {
+            let sim_dir = dir.join("sim");
+            std::fs::create_dir_all(&sim_dir)
+                .map_err(|e| format!("failed to create sim cache dir: {e}"))?;
+            sim_dir
+        }
+        None => work_dir.to_path_buf(),
+    };
+
+    let final_rlib = dest_dir.join(format!("libplimsoll_{short}.rlib"));
+    if final_rlib.is_file() {
+        return Ok(final_rlib);
+    }
+
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let sim_src_path = work_dir.join("plimsoll_sim.rs");
+    std::fs::write(&sim_src_path, EMBEDDED_PLIMSOLL_SIM_LIB)
+        .map_err(|e| format!("failed to write plimsoll sim runtime: {e}"))?;
+    let tmp_rlib = dest_dir.join(format!("libplimsoll_{short}.{pid}.{seq}.tmp"));
+
+    let out = Command::new(rustc)
+        .arg("--edition=2024")
+        .arg("--crate-type=rlib")
+        .arg("--crate-name=plimsoll")
+        .arg("-O")
+        .arg(&sim_src_path)
+        .arg("-o")
+        .arg(&tmp_rlib)
+        .output()
+        .map_err(|e| format!("failed to compile plimsoll sim rlib: {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&tmp_rlib);
+        return Err(format!(
+            "failed to compile embedded plimsoll::sim runtime:\n{}",
+            truncate_stderr(&out.stderr)
+        ));
+    }
+
+    if let Err(err) = std::fs::rename(&tmp_rlib, &final_rlib) {
+        let _ = std::fs::remove_file(&tmp_rlib);
+        if !final_rlib.is_file() {
+            return Err(format!("failed to install cached plimsoll sim rlib: {err}"));
+        }
+    }
+    Ok(final_rlib)
+}
+
+fn compile_target_rlib(
+    rustc: &OsString,
+    rs_src: &str,
+    has_no_std_attr: bool,
+    plimsoll_rlib: &Path,
+    work_dir: &Path,
+) -> Result<PathBuf, String> {
+    let impl_file = work_dir.join("target_impl.rs");
+    std::fs::write(&impl_file, rs_src)
+        .map_err(|e| format!("failed to write target impl file: {e}"))?;
+
+    let root_file = if has_no_std_attr {
+        impl_file
+    } else {
+        let wrapper = work_dir.join("target_root.rs");
+        let wrapper_src = "\
+#![allow(warnings)]
+extern crate alloc;
+#[path = \"target_impl.rs\"]
+mod __inner;
+pub use __inner::*;
+";
+        std::fs::write(&wrapper, wrapper_src)
+            .map_err(|e| format!("failed to write target wrapper file: {e}"))?;
+        wrapper
+    };
+
+    let target_rlib = work_dir.join("libplimsoll_target.rlib");
+    let mut extern_arg = OsString::from("plimsoll=");
+    extern_arg.push(plimsoll_rlib);
+
+    let out = Command::new(rustc)
+        .arg("--edition=2024")
+        .arg("--crate-type=rlib")
+        .arg("--crate-name=plimsoll_target")
+        .arg("--extern")
+        .arg(extern_arg)
+        .arg(&root_file)
+        .arg("-o")
+        .arg(&target_rlib)
+        .output()
+        .map_err(|e| format!("failed to invoke rustc for target module: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "failed to compile target module for scenario/fuzz execution:\n{}",
+            truncate_stderr(&out.stderr)
+        ));
+    }
+    Ok(target_rlib)
+}
+
+fn compile_harness_bin(
+    rustc: &OsString,
+    harness_src: &str,
+    plimsoll_rlib: &Path,
+    target_rlib: &Path,
+    work_dir: &Path,
+) -> Result<PathBuf, String> {
+    let harness_file = work_dir.join("harness.rs");
+    std::fs::write(&harness_file, harness_src)
+        .map_err(|e| format!("failed to write harness source: {e}"))?;
+
+    let bin_name = if cfg!(windows) {
+        "plimsoll_harness.exe"
+    } else {
+        "plimsoll_harness"
+    };
+    let bin_path = work_dir.join(bin_name);
+
+    let mut ext_plimsoll = OsString::from("plimsoll=");
+    ext_plimsoll.push(plimsoll_rlib);
+    let mut ext_target = OsString::from("plimsoll_target=");
+    ext_target.push(target_rlib);
+
+    let mut cmd = Command::new(rustc);
+    cmd.arg("--edition=2024")
+        .arg("--extern")
+        .arg(ext_plimsoll)
+        .arg("--extern")
+        .arg(ext_target);
+    if let Some(parent) = plimsoll_rlib.parent() {
+        let mut dep_arg = OsString::from("dependency=");
+        dep_arg.push(parent);
+        cmd.arg("-L").arg(dep_arg);
+    }
+    let out = cmd
+        .arg(&harness_file)
+        .arg("-o")
+        .arg(&bin_path)
+        .output()
+        .map_err(|e| format!("failed to invoke rustc for scenario/fuzz harness: {e}"))?;
+
+    if !out.status.success() {
+        return Err(format!(
+            "failed to compile scenario/fuzz harness:\n{}",
+            truncate_stderr(&out.stderr)
+        ));
+    }
+    Ok(bin_path)
+}
+
+fn run_with_timeout(bin_path: &Path, timeout: Duration) -> Result<RunOutput, String> {
+    let mut child = Command::new(bin_path)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| format!("failed to spawn scenario/fuzz harness: {e}"))?;
+
+    let mut stdout_pipe = child
+        .stdout
+        .take()
+        .ok_or_else(|| "missing harness stdout pipe".to_string())?;
+    let mut stderr_pipe = child
+        .stderr
+        .take()
+        .ok_or_else(|| "missing harness stderr pipe".to_string())?;
+
+    let stdout_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stdout_pipe.read_to_end(&mut buf);
+        buf
+    });
+    let stderr_handle = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        let _ = stderr_pipe.read_to_end(&mut buf);
+        buf
+    });
+
+    let start = Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) => {
+                if start.elapsed() >= timeout {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_handle.join();
+                    let _ = stderr_handle.join();
+                    return Err(format!(
+                        "scenario/fuzz execution timed out after {}s",
+                        timeout.as_secs()
+                    ));
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            Err(e) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(format!("error waiting for scenario/fuzz harness: {e}"));
+            }
+        }
+    };
+
+    let stdout_bytes = stdout_handle.join().unwrap_or_default();
+    let stderr_bytes = stderr_handle.join().unwrap_or_default();
+    Ok(RunOutput {
+        success: status.success(),
+        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
+        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
+    })
+}
+
+fn truncate_stderr(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let trimmed = text.trim();
+    if trimmed.len() <= 2000 {
+        trimmed.to_string()
+    } else {
+        let mut end = 2000;
+        while !trimmed.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...(truncated)", &trimmed[..end])
+    }
+}

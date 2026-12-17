@@ -63,6 +63,15 @@ impl SimHost {
         }
     }
 
+    /// Re-seeds the deterministic RNG without clearing virtual host state.
+    pub fn set_seed(&mut self, seed: u64) {
+        self.rng_state = if seed == 0 {
+            0x9E37_79B9_7F4A_7C15
+        } else {
+            seed
+        };
+    }
+
     /// Returns the current virtual timestamp in milliseconds since Unix epoch.
     pub fn now_millis(&self) -> i64 {
         self.now_ms
@@ -71,6 +80,13 @@ impl SimHost {
     /// Sets the virtual clock timestamp in milliseconds since Unix epoch.
     pub fn set_now_millis(&mut self, millis: i64) {
         self.now_ms = millis;
+    }
+
+    /// Parses an RFC3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SS[.fff]Z`) and sets the virtual clock.
+    pub fn set_clock_rfc3339(&mut self, timestamp: &str) -> Result<i64, String> {
+        let millis = parse_rfc3339_utc_millis(timestamp)?;
+        self.now_ms = millis;
+        Ok(millis)
     }
 
     /// Advances the virtual clock by a non-negative number of milliseconds.
@@ -226,6 +242,105 @@ impl SimHost {
     }
 }
 
+/// Parses a strict RFC3339 UTC timestamp (`YYYY-MM-DDTHH:MM:SS[.fff]Z` or `+00:00`) into epoch ms.
+pub fn parse_rfc3339_utc_millis(ts: &str) -> Result<i64, String> {
+    let trimmed = ts.trim();
+    let core = trimmed
+        .strip_suffix('Z')
+        .or_else(|| trimmed.strip_suffix('z'))
+        .or_else(|| trimmed.strip_suffix("+00:00"))
+        .ok_or_else(|| format!("RFC3339 UTC timestamp must end with 'Z' or '+00:00': '{ts}'"))?;
+    let (date_part, time_part) = core
+        .split_once('T')
+        .or_else(|| core.split_once('t'))
+        .ok_or_else(|| format!("invalid RFC3339 timestamp '{ts}'"))?;
+    let (year, month, day) = parse_iso_date(date_part, ts)?;
+    let (hour, minute, second, millis) = parse_iso_time(time_part, ts)?;
+
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m_adj = if month > 2 { month - 3 } else { month + 9 };
+    let doy = (153 * m_adj + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    let secs = days
+        .checked_mul(86_400)
+        .and_then(|s| s.checked_add(hour * 3_600 + minute * 60 + second))
+        .ok_or_else(|| format!("RFC3339 timestamp out of range: '{ts}'"))?;
+    secs.checked_mul(1_000)
+        .and_then(|ms| ms.checked_add(millis))
+        .ok_or_else(|| format!("RFC3339 timestamp overflows i64 milliseconds: '{ts}'"))
+}
+
+fn parse_iso_date(date_part: &str, full: &str) -> Result<(i64, i64, i64), String> {
+    let bytes = date_part.as_bytes();
+    if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' {
+        return Err(format!("invalid RFC3339 date in '{full}'"));
+    }
+    let year: i64 = date_part[0..4]
+        .parse()
+        .map_err(|_| format!("invalid year in '{full}'"))?;
+    let month: i64 = date_part[5..7]
+        .parse()
+        .map_err(|_| format!("invalid month in '{full}'"))?;
+    let day: i64 = date_part[8..10]
+        .parse()
+        .map_err(|_| format!("invalid day in '{full}'"))?;
+    if !(1..=12).contains(&month) {
+        return Err(format!("month out of range in '{full}'"));
+    }
+    let leap = (year % 4 == 0 && year % 100 != 0) || year % 400 == 0;
+    let max_day = match month {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 if leap => 29,
+        _ => 28,
+    };
+    if !(1..=max_day).contains(&day) {
+        return Err(format!("day out of range in '{full}'"));
+    }
+    Ok((year, month, day))
+}
+
+fn parse_iso_time(time_part: &str, full: &str) -> Result<(i64, i64, i64, i64), String> {
+    let (hms, frac) = match time_part.split_once('.') {
+        Some((h, f)) => (h, Some(f)),
+        None => (time_part, None),
+    };
+    let bytes = hms.as_bytes();
+    if bytes.len() != 8 || bytes[2] != b':' || bytes[5] != b':' {
+        return Err(format!("invalid RFC3339 time in '{full}'"));
+    }
+    let hour: i64 = hms[0..2]
+        .parse()
+        .map_err(|_| format!("invalid hour in '{full}'"))?;
+    let minute: i64 = hms[3..5]
+        .parse()
+        .map_err(|_| format!("invalid minute in '{full}'"))?;
+    let second: i64 = hms[6..8]
+        .parse()
+        .map_err(|_| format!("invalid second in '{full}'"))?;
+    if !(0..=23).contains(&hour) || !(0..=59).contains(&minute) || !(0..=59).contains(&second) {
+        return Err(format!("time component out of range in '{full}'"));
+    }
+    let millis = if let Some(f) = frac {
+        if f.is_empty() || f.len() > 9 || !f.bytes().all(|b| b.is_ascii_digit()) {
+            return Err(format!("invalid fractional seconds in '{full}'"));
+        }
+        let mut padded = [b'0'; 3];
+        for (i, b) in f.bytes().take(3).enumerate() {
+            padded[i] = b;
+        }
+        i64::from(padded[0] - b'0') * 100
+            + i64::from(padded[1] - b'0') * 10
+            + i64::from(padded[2] - b'0')
+    } else {
+        0
+    };
+    Ok((hour, minute, second, millis))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -278,5 +393,31 @@ mod tests {
             .expect_err("timeout");
         assert!(err.contains("timeout"));
         assert_eq!(host.http_calls().len(), 1);
+    }
+
+    #[test]
+    fn sim_host_parses_rfc3339_utc_clock_and_reseeds() {
+        let mut host = SimHost::new(1);
+        assert_eq!(
+            host.set_clock_rfc3339("1970-01-01T00:00:00Z")
+                .expect("epoch"),
+            0
+        );
+        assert_eq!(
+            host.set_clock_rfc3339("2026-01-01T00:00:00.25Z")
+                .expect("2026"),
+            1_767_225_600_250
+        );
+        assert_eq!(host.now_millis(), 1_767_225_600_250);
+        assert!(host.set_clock_rfc3339("2026-02-29T00:00:00Z").is_err());
+        assert!(host.set_clock_rfc3339("2024-02-29T23:59:59+00:00").is_ok());
+        assert!(host.set_clock_rfc3339("2026-01-01T00:00:00+02:00").is_err());
+
+        host.db_put("k", b"v");
+        host.set_seed(99);
+        let first = host.next_u64();
+        host.set_seed(99);
+        assert_eq!(host.next_u64(), first);
+        assert_eq!(host.db_get("k"), Some(b"v".as_slice()));
     }
 }

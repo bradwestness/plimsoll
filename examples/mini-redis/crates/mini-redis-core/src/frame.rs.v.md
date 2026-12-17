@@ -57,3 +57,6 @@ Returns `true` if and only if `buf` is a well-formed RESP simple-string `+OK\r\n
 | b"+OK\n" | false |
 | b"-ERR\r\n" | false |
 | b"" | false |
+
+#### Fuzz (32 runs, `buf`: bytes(0..=32))
+- `result == (starts_with(buf, b"+OK") and ends_with(buf, b"\r\n") and len(buf) >= 5)`

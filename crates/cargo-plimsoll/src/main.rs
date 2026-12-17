@@ -1,5 +1,6 @@
 //! `cargo plimsoll` CLI entry point (`init`, `setup`, `guide`, `check`, `parse`, `verify`, `mcp`).
 
+use std::fmt::Write as _;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -357,8 +358,15 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
         let out = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         println!("{out}");
     } else if report.passed {
+        let mut extras = String::new();
+        if report.summary.scenarios_passed > 0 {
+            let _ = write!(extras, ", {} scenario(s)", report.summary.scenarios_passed);
+        }
+        if report.summary.fuzz_runs_passed > 0 {
+            let _ = write!(extras, ", {} fuzz run(s)", report.summary.fuzz_runs_passed);
+        }
         println!(
-            "Plimsoll verification passed: {} spec(s), {} function(s) proved ({} cache hit(s)), {} FSM(s), {} example row(s).",
+            "Plimsoll verification passed: {} spec(s), {} function(s) proved ({} cache hit(s)), {} FSM(s), {} example row(s){extras}.",
             report.summary.specs_checked,
             report.summary.functions_proved,
             report.summary.cache_hits,

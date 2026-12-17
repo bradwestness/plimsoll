@@ -43,3 +43,10 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 - `- Overflow: checked | unbounded | bv | wrapping | bv32 | bv64`
 - `- Panic: forbid | allow` (default `forbid`: proves `.unwrap()`, `.expect()`, `.clamp(lo, hi)`, indexing, div/rem-by-zero, shift bounds, and `panic!()` unreachable)
 - `- Pointer width: 64 | 32 | portable`
+
+## Stateful Scenarios (`#### Scenario:`) & Seeded Fuzzing (`#### Fuzz`)
+
+`cargo plimsoll verify` automatically compiles and executes Stage 8 checks after capability, export, and Z3 proof stages:
+
+- **`#### Scenario: <label>`:** Executes multi-step `- Given` / `- When` / `- Then` scenarios against an isolated deterministic `plimsoll::sim::SimHost` (`db`, `fs`, `http` stubs & timeouts, `clock = "<rfc3339-utc>"`, `seed`, `advance_clock(<duration>)`, and per-`When` `returns`/`stdout` assertions). Functions may either accept `&mut SimHost` directly or inject a zero-dependency local host `pub trait` whose required methods match `SimHost`.
+- **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.

@@ -312,22 +312,41 @@ pub fn parse_fuzz_heading(heading: &str) -> Result<SpecFuzz, String> {
     let first = parts
         .next()
         .ok_or_else(|| format!("malformed Fuzz heading '{heading}'"))?;
-    let runs_str = first
-        .trim()
+    let trimmed_first = first.trim();
+    let runs_str = trimmed_first
         .strip_suffix("runs")
+        .or_else(|| trimmed_first.strip_suffix("run"))
         .map(str::trim)
         .ok_or_else(|| format!("malformed Fuzz heading '{heading}'"))?;
     let runs: u32 = runs_str
         .parse()
         .map_err(|_| format!("invalid Fuzz run count in '{heading}'"))?;
-    if !(1..=10_000).contains(&runs) {
-        return Err(format!("Fuzz runs '{runs}' must be in 1..10000"));
+    if !crate::limits::is_valid_fuzz_runs(u64::from(runs)) {
+        return Err(format!("Fuzz runs '{runs}' must be in 1..=10000"));
     }
     let mut generators = BTreeMap::new();
     for entry in parts {
-        if let Some((k, v)) = entry.split_once(':') {
-            let key = unwrap_backticks(k).unwrap_or_else(|| k.trim());
-            generators.insert(key.to_string(), v.trim().to_string());
+        let trimmed = entry.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let Some((k, v)) = trimmed.split_once(':') else {
+            return Err(format!(
+                "malformed Fuzz generator entry '{trimmed}' in '{heading}'"
+            ));
+        };
+        let key = unwrap_backticks(k).unwrap_or_else(|| k.trim());
+        let val = v.trim();
+        if !is_valid_ident(key) || val.is_empty() {
+            return Err(format!("invalid Fuzz generator '{trimmed}' in '{heading}'"));
+        }
+        if generators
+            .insert(key.to_string(), val.to_string())
+            .is_some()
+        {
+            return Err(format!(
+                "duplicate Fuzz generator variable '{key}' in '{heading}'"
+            ));
         }
     }
     Ok(SpecFuzz {

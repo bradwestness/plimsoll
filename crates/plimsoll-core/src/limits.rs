@@ -17,3 +17,18 @@ pub fn is_valid_simulate_bounds(seeds: u64, seed_start: u64) -> bool {
     }
     seed_start <= 9_223_372_036_854_775_807 - (seeds - 1)
 }
+
+/// Returns `true` iff `runs` is within `1..=10_000`.
+pub fn is_valid_fuzz_runs(runs: u64) -> bool {
+    (1..=10_000).contains(&runs)
+}
+
+/// Returns `true` iff `lo <= hi` and `hi <= 4096`.
+pub fn is_valid_fuzz_len_range(lo: u64, hi: u64) -> bool {
+    lo <= hi && hi <= 4_096
+}
+
+/// Returns `true` iff `lo <= hi`.
+pub fn is_valid_fuzz_int_range(lo: i64, hi: i64) -> bool {
+    lo <= hi
+}

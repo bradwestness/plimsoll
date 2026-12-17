@@ -5,6 +5,7 @@
 //! - [`analyzer`] — `syn`-based Rust capability confinement, purity, and export parity checks.
 //! - [`smt`] — Contract parser, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM prover,
 //!   and SHA-256 disk-cached Z3 solver bridge.
+//! - [`runner`] — Stage 8 execution driver for stateful `#### Scenario:` (`SimHost`) and bounded `#### Fuzz`.
 //! - [`pipeline`] — Multi-stage verification orchestrator.
 //! - [`mcp`] — Optional `ORACLE.md` stdio JSON-RPC 2.0 MCP server.
 //! - [`limits`] — Self-verified timeout & monotonicity rules (`limits.rs.v.md` ↔ `limits.rs`).
@@ -13,6 +14,7 @@ pub mod analyzer;
 pub mod limits;
 pub mod mcp;
 pub mod pipeline;
+pub mod runner;
 pub mod smt;
 pub mod spec;
 

@@ -303,10 +303,32 @@ pub fn type_to_compact_string(ty: &Type) -> String {
             let elems: Vec<String> = t.elems.iter().map(type_to_compact_string).collect();
             format!("({})", elems.join(","))
         }
+        Type::ImplTrait(it) => format!("impl {}", format_bounds(&it.bounds)),
+        Type::TraitObject(to) => format!("dyn {}", format_bounds(&to.bounds)),
         Type::Group(g) => type_to_compact_string(&g.elem),
         Type::Paren(p) => type_to_compact_string(&p.elem),
         _ => "unsupported".to_string(),
     }
+}
+
+fn format_bounds(
+    bounds: &syn::punctuated::Punctuated<syn::TypeParamBound, syn::Token![+]>,
+) -> String {
+    bounds
+        .iter()
+        .filter_map(|b| match b {
+            syn::TypeParamBound::Trait(tb) => Some(
+                tb.path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::"),
+            ),
+            _ => None,
+        })
+        .collect::<Vec<_>>()
+        .join("+")
 }
 
 fn is_cfg_test(attrs: &[Attribute]) -> bool {

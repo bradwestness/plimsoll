@@ -183,6 +183,7 @@ fn extract_params(sig: &Signature) -> Vec<(String, String)> {
 
 fn normalize_type(raw: &str) -> String {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
+    let compact = compact.replace("plimsoll::sim::SimHost", "SimHost");
     match compact.as_str() {
         "int" => "i64".to_string(),
         "float" => "f64".to_string(),
