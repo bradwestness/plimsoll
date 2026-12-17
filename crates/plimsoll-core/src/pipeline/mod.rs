@@ -184,6 +184,7 @@ pub fn verify_paths(
         summary: counters.summary,
         diagnostics,
         reports: None,
+        digests: None,
         extensions,
     })
 }

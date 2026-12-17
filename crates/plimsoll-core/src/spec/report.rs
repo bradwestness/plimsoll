@@ -318,6 +318,10 @@ pub struct VerifyReport {
     /// Optional child per-profile reports for federated workspaces.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reports: Option<Vec<Self>>,
+    /// Optional map of relative specification paths to prefixed lowercase hex content digests
+    /// (`sha256:<64 hex>` or `blake3:<64 hex>`) for cross-profile `## Imports` attestation.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub digests: Option<BTreeMap<String, String>>,
     /// Open extension bag for profile- or tool-specific telemetry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extensions: Option<BTreeMap<String, Value>>,
@@ -337,6 +341,7 @@ impl VerifyReport {
             summary: VerifySummary::default(),
             diagnostics: vec![Diagnostic::error("tool", msg)],
             reports: None,
+            digests: None,
             extensions: None,
         }
     }
@@ -412,8 +417,32 @@ impl VerifyReport {
                 }
             }
         }
+        if let Some(digests) = &self.digests {
+            validate_digests(digests)?;
+        }
         Ok(())
     }
+}
+
+fn is_valid_content_digest(value: &str) -> bool {
+    let hex = value
+        .strip_prefix("sha256:")
+        .or_else(|| value.strip_prefix("blake3:"));
+    hex.is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
+}
+
+fn validate_digests(digests: &BTreeMap<String, String>) -> Result<(), String> {
+    for (path, digest) in digests {
+        if path.is_empty() {
+            return Err("digests keys must be non-empty strings".into());
+        }
+        if !is_valid_content_digest(digest) {
+            return Err(format!(
+                "digests['{path}'] must match 'sha256:<64 hex>' or 'blake3:<64 hex>'"
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn validate_diagnostic(d: &Diagnostic) -> Result<(), String> {
