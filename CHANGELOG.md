@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Spec & Capability Terminology Alignment:** Renamed `examples/harbor/crates/harbor-shell` → `harbor-service` and aligned docs, landing page (`site/index.html`), and SMT diagnostics around VerifiedMark's uniform **spec / service / capability** terminology (matching Floorplan's `[FloorplanSpec]` / `[FloorplanCapability]` naming).
+
 ### Fixed
 - **Scoped Local-Type Shadowing & Accurate Capability Attribution (`analyzer/capabilities.rs`):**
   - Unconditional module- and block-local `struct`/`enum`/`trait` declarations (e.g., `pub enum Command`, `pub struct Instant`) are no longer falsely flagged as ambient `std` APIs on bare or `self::`-qualified paths, while preserving strict confinement across `use` trees, qualified/leading-colon paths, `#[cfg(...)]`-gated items, nested modules, and inner-block shadowing (`use ...::*`, `use ... as ...`, `type` aliases).

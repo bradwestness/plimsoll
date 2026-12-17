@@ -1,6 +1,6 @@
 [package]
 name = "mini-redis-server"
-description = "Thin TCP server shell over the Plimsoll-verified no_std mini-redis-core"
+description = "Thin TCP server adapter over the Plimsoll-verified no_std mini-redis-core"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

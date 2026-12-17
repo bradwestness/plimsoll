@@ -83,7 +83,7 @@ pub fn lower_from_conversion(
     }
 
     Err(format!(
-        "no verified `impl From<{src_key}> for {dst_key}>` found in module or imported verified cores (fail-closed)"
+        "no verified `impl From<{src_key}> for {dst_key}>` found in module or imported verified specs (fail-closed)"
     ))
 }
 

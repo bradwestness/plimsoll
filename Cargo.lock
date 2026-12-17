@@ -315,12 +315,12 @@ name = "harbor-server"
 version = "0.1.0"
 dependencies = [
  "harbor-core",
- "harbor-shell",
+ "harbor-service",
  "plimsoll",
 ]
 
 [[package]]
-name = "harbor-shell"
+name = "harbor-service"
 version = "0.1.0"
 dependencies = [
  "harbor-core",

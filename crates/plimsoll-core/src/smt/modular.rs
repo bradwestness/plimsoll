@@ -1,4 +1,4 @@
-//! Modular contract-summary call lowering for intra-module and cross-module verified pure cores.
+//! Modular contract-summary call lowering for intra-module and cross-module verified pure specs.
 
 use std::collections::BTreeMap;
 

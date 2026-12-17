@@ -1,6 +1,6 @@
 [package]
 name = "harbor-core"
-description = "Zero-dependency no_std Z3-verified core for the Plimsoll Harbor Checkout example"
+description = "Zero-dependency no_std Z3-verified pure specs for the Plimsoll Harbor Checkout example"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

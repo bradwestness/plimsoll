@@ -1,4 +1,4 @@
-//! Thin TCP server shell wrapping the Z3-verified `#![no_std]` [`mini_redis_core`].
+//! Thin TCP server adapter wrapping the Z3-verified `#![no_std]` [`mini_redis_core`].
 //!
 //! All protocol state transitions (`connection`), frame length bounds (`frame`), and
 //! bounded occupancy quotas (`store`) live in `mini-redis-core` and are proved mechanically

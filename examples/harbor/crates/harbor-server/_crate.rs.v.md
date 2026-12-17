@@ -11,4 +11,4 @@ Thin HTTP/1.1 server adapter crate governed by a monotonic capability and depend
 
 ## Dependencies
 - `harbor-core`: `pure`
-- `harbor-shell`: `alloc, db, fs, http, clock, rng, io`
+- `harbor-service`: `alloc, db, fs, http, clock, rng, io`

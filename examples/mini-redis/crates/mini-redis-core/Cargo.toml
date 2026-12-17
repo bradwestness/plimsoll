@@ -1,6 +1,6 @@
 [package]
 name = "mini-redis-core"
-description = "Zero-dependency no_std verified core for the Plimsoll mini-redis canonical Rust example"
+description = "Zero-dependency no_std verified specs for the Plimsoll mini-redis canonical Rust example"
 version.workspace = true
 edition.workspace = true
 license.workspace = true

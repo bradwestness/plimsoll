@@ -15,7 +15,7 @@ pub mod frame;
 pub mod store;
 ```
 
-Collapse verified core implementations in GitHub PR diffs via `.gitattributes`:
+Collapse verified spec implementations in GitHub PR diffs via `.gitattributes`:
 
 ```gitattributes
 crates/*-core/src/**/*.rs linguist-generated=true

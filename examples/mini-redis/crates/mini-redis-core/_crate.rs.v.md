@@ -1,6 +1,6 @@
 # mini_redis/core
 
-Zero-dependency `#![no_std]` verified core crate manifest for `mini-redis-core`.
+Zero-dependency `#![no_std]` pure spec crate manifest for `mini-redis-core`.
 
 ## Permissions
 - Only: `pure`

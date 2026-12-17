@@ -1,4 +1,4 @@
-//! AST `use`-tree and qualified-path discovery for cross-module verified core resolution.
+//! AST `use`-tree and qualified-path discovery for cross-module verified spec resolution.
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::path::{Path, PathBuf};

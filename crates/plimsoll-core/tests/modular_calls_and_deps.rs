@@ -1,4 +1,4 @@
-//! Integration and adversarial soundness tests for intra-module/cross-module verified core calls,
+//! Integration and adversarial soundness tests for intra-module/cross-module verified spec calls,
 //! cross-module `impl From<Src> for Dst`, and Stage 8/9 local path dependency harness linking.
 
 use std::path::Path;
@@ -463,9 +463,9 @@ fn rejects_impure_callees_and_limit_mismatches() {
 fn stage8_scenario_and_fuzz_harness_links_local_path_dependencies() {
     let ws = TempDir::new().unwrap();
     let dep = ws.path().join("tag-core");
-    let shell = ws.path().join("tag-shell");
+    let service = ws.path().join("tag-service");
     std::fs::create_dir_all(dep.join("src")).unwrap();
-    std::fs::create_dir_all(shell.join("src")).unwrap();
+    std::fs::create_dir_all(service.join("src")).unwrap();
 
     std::fs::write(
         dep.join("Cargo.toml"),
@@ -479,13 +479,13 @@ fn stage8_scenario_and_fuzz_harness_links_local_path_dependencies() {
     .unwrap();
 
     std::fs::write(
-        shell.join("Cargo.toml"),
-        "[package]\nname = \"tag-shell\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ntag-core = { path = \"../tag-core\" }\n",
+        service.join("Cargo.toml"),
+        "[package]\nname = \"tag-service\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ntag-core = { path = \"../tag-core\" }\n",
     )
     .unwrap();
-    std::fs::write(shell.join("src/lib.rs"), "pub mod flow;\n").unwrap();
+    std::fs::write(service.join("src/lib.rs"), "pub mod flow;\n").unwrap();
     std::fs::write(
-        shell.join("src/flow.rs.v.md"),
+        service.join("src/flow.rs.v.md"),
         r#"# tag/flow
 
 ## Permissions
@@ -512,7 +512,7 @@ fn stage8_scenario_and_fuzz_harness_links_local_path_dependencies() {
     )
     .unwrap();
     std::fs::write(
-        shell.join("src/flow.rs"),
+        service.join("src/flow.rs"),
         r#"
 use tag_core::is_ok_tag;
 
@@ -536,7 +536,7 @@ pub fn check_tag(tag: &str) -> bool {
     )
     .unwrap();
 
-    let report = verify_dir(&shell);
+    let report = verify_dir(&service);
     assert!(
         report.passed,
         "Stage 8 scenario & fuzz harness should compile and link local path dep: {:?}",
