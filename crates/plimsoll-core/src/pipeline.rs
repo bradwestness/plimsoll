@@ -195,8 +195,7 @@ fn verify_single_spec(
     // Stage 6: proof (Z3 contracts + invariants + overflow + panic-freedom + Mermaid FSMs)
     run_proof_stage(&spec, &module, &display, opts, &mut spec_diags, summary)?;
     if spec_diags.is_empty() {
-        // Stage 8: scenario (stateful `#### Scenario:` against SimHost & bounded seeded `#### Fuzz`)
-        run_stage8(
+        run_exec_stages(
             &spec,
             &module,
             &syn_file,
@@ -213,7 +212,7 @@ fn verify_single_spec(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn run_stage8(
+fn run_exec_stages(
     spec: &crate::spec::SpecDocument,
     module: &crate::analyzer::ParsedModule,
     syn_file: &syn::File,
@@ -223,25 +222,42 @@ fn run_stage8(
     spec_diags: &mut Vec<Diagnostic>,
     summary: &mut VerifySummary,
 ) {
-    let has_stage8 = spec
+    // Stage 8: scenario (stateful `#### Scenario:` against SimHost & bounded seeded `#### Fuzz`)
+    if spec
         .functions
         .iter()
-        .any(|f| !f.scenarios.is_empty() || !f.fuzz.is_empty());
-    if !has_stage8 {
+        .any(|f| !f.scenarios.is_empty() || !f.fuzz.is_empty())
+    {
+        let outcome = crate::runner::run_scenarios_and_fuzz(
+            spec,
+            module,
+            syn_file,
+            rs_src,
+            display,
+            opts.z3.cache_dir.as_deref(),
+            opts.z3.timeout_secs,
+        );
+        summary.scenarios_passed += outcome.scenarios_passed;
+        summary.fuzz_runs_passed += outcome.fuzz_runs_passed;
+        spec_diags.extend(outcome.diagnostics);
+    }
+    if !spec_diags.is_empty() {
         return;
     }
-    let outcome = crate::runner::run_scenarios_and_fuzz(
-        spec,
-        module,
-        syn_file,
-        rs_src,
-        display,
-        opts.z3.cache_dir.as_deref(),
-        opts.z3.timeout_secs,
-    );
-    summary.scenarios_passed += outcome.scenarios_passed;
-    summary.fuzz_runs_passed += outcome.fuzz_runs_passed;
-    spec_diags.extend(outcome.diagnostics);
+    // Stage 9: simulate (multi-seed `#### Simulate` sweeps & first-seed replay determinism)
+    if spec.functions.iter().any(|f| !f.simulate.is_empty()) {
+        let outcome = crate::runner::run_simulate(
+            spec,
+            module,
+            syn_file,
+            rs_src,
+            display,
+            opts.z3.cache_dir.as_deref(),
+            opts.z3.timeout_secs,
+        );
+        summary.simulate_seeds_passed += outcome.simulate_seeds_passed;
+        spec_diags.extend(outcome.diagnostics);
+    }
 }
 
 fn run_proof_stage(
@@ -259,10 +275,12 @@ fn run_proof_stage(
         .collect();
 
     for spec_fn in &spec.functions {
-        let has_stage8_only = spec_fn.contracts.is_empty()
-            && (!spec_fn.scenarios.is_empty() || !spec_fn.fuzz.is_empty());
+        let has_exec_only = spec_fn.contracts.is_empty()
+            && (!spec_fn.scenarios.is_empty()
+                || !spec_fn.fuzz.is_empty()
+                || !spec_fn.simulate.is_empty());
         if (fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty())
-            || has_stage8_only
+            || has_exec_only
         {
             continue;
         }

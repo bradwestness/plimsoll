@@ -216,7 +216,7 @@ pub mod sim {
         Timeout,
     }
 
-    #[derive(Debug, Clone)]
+    #[derive(Debug, Clone, PartialEq, Eq)]
     pub struct SimHost {
         now_ms: i64,
         rng_state: u64,

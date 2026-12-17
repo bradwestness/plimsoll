@@ -33,7 +33,7 @@ enum HttpStub {
 }
 
 /// Deterministic virtual host backing virtual clock, seeded RNG, stdout, `fs`, `db`, and `http`.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SimHost {
     now_ms: i64,
     rng_state: u64,

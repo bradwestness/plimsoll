@@ -77,7 +77,7 @@ fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario) {
     out.push_str("    }\n}\n");
 }
 
-fn emit_given_step(out: &mut String, step_no: usize, g: &GivenStep) {
+pub(crate) fn emit_given_step(out: &mut String, step_no: usize, g: &GivenStep) {
     match g {
         GivenStep::DbPut { key, value } => {
             let _ = writeln!(

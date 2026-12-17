@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Fixed associated host-API capability attribution (`Instant::now()`, `SystemTime::now()`, `Command::new()`) to match the ambient type segment (`clock` / `process`) rather than the trailing method segment (which previously misreported `'net'`).
 
 ### Added
+- **Stage 9 `#### Simulate` Multi-Seed Execution & Replay-Determinism Driver (`runner/simulate_*`):**
+  - Automatically executes `#### Simulate (N seeds [, seed_start: M])` sweeps with `- Given` pre-state (`clock`, `db`, `fs`, `http`) against isolated deterministic `SimHost` instances (including zero-dependency local host trait auto-bridging) inside `cargo plimsoll verify`.
+  - Enforces the VerifiedMark Core §8.5 **Replay Determinism Gate** by executing `seed_start` twice and asserting identical return-value traces and full `SimHost` post-state (`PartialEq` on `SimHost`), failing at `stage = "simulate"` with exact `witness["seed"]` on divergence or property failure.
+  - Added `simulate_seeds_passed` to `VerifySummary` and CLI output, plus unit tests covering Core `not` comparison precedence (`not a == b`).
 - **Stage 8 `#### Scenario:` & `#### Fuzz` Execution Driver (`runner/`):**
   - Automatically compiles and executes multi-step stateful `#### Scenario:` blocks against deterministic `plimsoll::sim::SimHost` (supporting all VerifiedMark Core §8.3 clauses: `db`, `fs`, `http` stubs & timeouts, `clock = "<rfc3339-utc>"`, `seed`, `advance_clock(<duration>)`, per-`When` `stdout`/`returns` assertions, and isolated host state per scenario) inside `cargo plimsoll verify`.
   - Auto-bridges zero-dependency local capability traits (`&mut impl Trait`, `&mut dyn Trait`, `<H: Trait>`) onto `SimHost` so production modules need zero runtime dependency on `plimsoll`; extended `analyzer/collect.rs` (`type_to_compact_string`) to support `impl Trait` and `dyn Trait` signatures.
