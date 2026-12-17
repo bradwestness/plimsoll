@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Auto-Provisioned Pinned Z3 Binary (`cargo plimsoll setup`):**
+  - Pinned official `Z3Prover/z3` `5.4.1` release manifest with per-platform SHA-256 digests covering Linux (`x86_64`, `aarch64`), macOS (`arm64`, `x86_64`), and Windows (`x64`, `arm64`, `x86`), installing atomically into `~/.plimsoll/tools/z3/` (overridable via `PLIMSOLL_HOME`).
+  - Self-verified `crates/plimsoll-core/src/smt/policy.rs.v.md` ↔ `policy.rs` core formally proving resolution precedence (`PLIMSOLL_Z3` > `PATH` > managed cache > pinned download) and overflow-safe bounded archive extraction limits.
+  - Hardened pure-Rust HTTPS downloader (`ureq` + `rustls`) and ZIP extractor (`zip` + `zlib-rs`) with constant-time SHA-256 verification, cross-process OS file locking (`File::try_lock`), symlink/zip-slip/duplicate rejection, streaming zip-bomb size caps, and allowlisted Windows VC++ runtime DLL extraction.
+  - Upgraded `cargo plimsoll setup [--check] [--force] [--json]`, zero-config auto-provisioning in `cargo plimsoll verify [--no-download]` and the MCP `verifiedmark_verify` tool, plus `PLIMSOLL_NO_DOWNLOAD=1` offline enforcement.
 - **Initial Workspace & `verifiedmark-rust/0.1` Implementation:**
   - `plimsoll` thin `#![no_std]`-compatible `[dev-dependencies]` test crate (`spec_tests!` + optional deterministic `sim::SimHost`). Verified production cores require zero runtime dependency on `plimsoll`.
   - `plimsoll-macros` procedural macro crate compiling inline GFM example tables into native Rust `#[test]` functions.

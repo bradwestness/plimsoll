@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use serde_json::{Value, json};
 
 use crate::pipeline::{VerifyOptions, verify_paths};
+use crate::smt::{Z3Config, Z3ProvisionEnv, resolve_z3};
 use crate::spec::parse_document;
 use crate::{AST_SCHEMA_VERSION, PROFILE_ID, PlimsollError};
 
@@ -16,7 +17,7 @@ pub fn guide_markdown() -> &'static str {
      2. Implement the verified Rust module directly in the paired `<module>.rs` file (standard `pub mod <module>;`—zero attributes or runtime dependencies required).\n\
      3. Under `- Only: pure`, never use `unsafe`, ambient `std::{fs,net,io,env,process,time,thread}`, `println!`, interior-mutable `static`s, or default-RandomState `HashMap`/`HashSet` (use `BTreeMap`/`BTreeSet`).\n\
      4. Under `- Panic: forbid` (default), prove `.unwrap()`, `.expect()`, division, shift bounds, and `panic!()` unreachable.\n\
-     5. Add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!`, and run `cargo plimsoll verify <path> --json` and `cargo test` until `passed == true`.\n"
+     5. Run `cargo plimsoll setup` (or let `verify` auto-provision pinned Z3 into `~/.plimsoll/tools/z3/`), add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!`, and run `cargo plimsoll verify <path> --json` and `cargo test` until `passed == true`.\n"
 }
 
 /// Runs the newline-delimited JSON-RPC 2.0 MCP server on `reader` / `writer`.
@@ -137,10 +138,20 @@ fn dispatch_tool_call(params: &Value) -> Value {
                 .get("check_only")
                 .and_then(Value::as_bool)
                 .unwrap_or(false);
-            let opts = VerifyOptions {
-                check_only,
-                ..VerifyOptions::default()
-            };
+            let mut z3 = Z3Config::default();
+            if !check_only {
+                let env = Z3ProvisionEnv::from_system();
+                let resolved = resolve_z3(true, false, None, &env);
+                if let Some(bin) = resolved.executable_path {
+                    z3.binary = bin;
+                } else {
+                    let msg = resolved
+                        .error
+                        .unwrap_or_else(|| "Z3 solver is unavailable".to_string());
+                    return tool_text(&format!("verification error: {msg}"), true);
+                }
+            }
+            let opts = VerifyOptions { z3, check_only };
             match verify_paths(&[PathBuf::from(path)], &opts) {
                 Ok(report) => {
                     let body = serde_json::to_string(&report).unwrap_or_else(|_| "{}".to_string());

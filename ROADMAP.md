@@ -3,7 +3,6 @@
 Forward-looking priorities for **Plimsoll** (`verifiedmark-rust/0.1`). Shipped work is recorded in [`CHANGELOG.md`](./CHANGELOG.md).
 
 ## Now
-- **Auto-Provisioned Pinned Z3 Binary (`cargo plimsoll setup`):** Download and SHA-256-verify pinned Z3 release binaries into `~/.plimsoll/tools/z3/` across Linux, macOS, and Windows (x64 & ARM64) for zero-config onboarding.
 - **Richer `syn` → SMT-LIB2 Lowering:** Expand lowering to full multi-arm `match` destructuring on arbitrary payload `enum`s, `?` early-return lowering with `From::from`, struct field updates, and `str` / `&[u8]` slice predicates (`starts_with`, `ends_with`, `contains`, `len`).
 - **`#### Scenario:` & `#### Fuzz` Execution Driver:** Automatically execute multi-step stateful scenarios against `plimsoll::sim::SimHost` and bounded seeded fuzz sweeps inside `cargo plimsoll verify`.
 

@@ -12,7 +12,7 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.89"
 license = "MIT"
 authors = ["Brad Westness"]
 repository = "https://github.com/bradwestness/plimsoll"
@@ -34,7 +34,9 @@ sha2 = "0.10"
 syn = { version = "2.0", features = ["full", "visit", "extra-traits"] }
 tempfile = "3.15"
 thiserror = "2.0"
+ureq = { version = "3.6", default-features = false, features = ["rustls"] }
 walkdir = "2.5"
+zip = { version = "7.3", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"
