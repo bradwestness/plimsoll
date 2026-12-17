@@ -560,3 +560,197 @@ fn rejects_unsupported_loop_constructs_and_bv_forall() {
         );
     }
 }
+
+#[test]
+fn proves_slice_and_array_iterator_desugaring() {
+    let spec = r"
+# test/slice_iter
+
+## Permissions
+- Only: `pure`
+
+## Limits
+- Overflow: checked
+- Panic: forbid
+
+## Behavior
+
+### `sum_ref(items: &[u64; 4]) -> u64`
+
+- Given `forall(i, 0, 4, load(items, i) <= 1000)`
+- Returns `result == load(items, 0) + load(items, 1) + load(items, 2) + load(items, 3)`
+
+### `sum_iter_deref(items: &[u64; 4]) -> u64`
+
+- Given `forall(i, 0, 4, load(items, i) <= 1000)`
+- Returns `result <= 4000`
+
+### `first_zero_enum(items: &[u64; 4]) -> usize`
+
+- Returns `result <= 4`
+- Returns `forall(i, 0, result, load(items, i) != 0)`
+- Returns `result < 4 implies load(items, result) == 0`
+
+### `all_digits_enum(buf: &[u8]) -> bool`
+
+- Returns `result == forall(i, 0, len(buf), load_u8(buf, i) >= 48 and load_u8(buf, i) <= 57)`
+
+### `bounded_sum_enum(xs: &[u64]) -> u64`
+
+- Given `len(xs) <= 1000`
+- Given `forall(i, 0, len(xs), load(xs, i) <= 100)`
+- Returns `result <= len(xs) * 100`
+
+### `all_digits_ghost_index(buf: &[u8]) -> bool`
+
+- Returns `result == forall(i, 0, len(buf), load_u8(buf, i) >= 48 and load_u8(buf, i) <= 57)`
+
+### `outer_index_not_shadowed(xs: &[u64]) -> u64`
+
+- Returns `result == 12`
+
+### `elem_shadows_outer(xs: &[u64]) -> u64`
+
+- Given `len(xs) <= 10`
+- Returns `result == 99`
+";
+    let imp = r"
+pub fn sum_ref(items: &[u64; 4]) -> u64 {
+    let mut acc: u64 = 0;
+    for &x in items {
+        acc += x;
+    }
+    acc
+}
+
+pub fn sum_iter_deref(items: &[u64; 4]) -> u64 {
+    let mut acc: u64 = 0;
+    for x in items.iter() {
+        acc += *x;
+    }
+    acc
+}
+
+pub fn first_zero_enum(items: &[u64; 4]) -> usize {
+    for (i, &x) in items.iter().enumerate() {
+        if x == 0 {
+            return i;
+        }
+    }
+    4
+}
+
+pub fn all_digits_enum(buf: &[u8]) -> bool {
+    // @invariant: 0 <= _i and _i <= len(buf)
+    // @invariant: forall(j, 0, _i, load_u8(buf, j) >= 48 and load_u8(buf, j) <= 57)
+    for (_i, &b) in buf.iter().enumerate() {
+        if b < 48 || b > 57 {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn bounded_sum_enum(xs: &[u64]) -> u64 {
+    let mut acc: u64 = 0;
+    // @invariant: 0 <= i and i <= len(xs)
+    // @invariant: acc <= i * 100
+    for (i, &x) in xs.iter().enumerate() {
+        acc += x;
+    }
+    acc
+}
+
+pub fn all_digits_ghost_index(buf: &[u8]) -> bool {
+    // @invariant: forall(j, 0, index, load_u8(buf, j) >= 48 and load_u8(buf, j) <= 57)
+    for &b in buf {
+        if b < 48 || b > 57 {
+            return false;
+        }
+    }
+    true
+}
+
+pub fn outer_index_not_shadowed(xs: &[u64]) -> u64 {
+    let index: u64 = 12;
+    // @invariant: index == 12
+    for &_ in xs {}
+    index
+}
+
+pub fn elem_shadows_outer(xs: &[u64]) -> u64 {
+    let x: u64 = 99;
+    // @invariant: 0 <= _i and _i <= len(xs)
+    for (_i, &x) in xs.iter().enumerate() {
+        if x == 0 {
+            return 99;
+        }
+    }
+    x
+}
+";
+    let report = run_pair(spec, imp);
+    assert!(
+        report.passed,
+        "expected proof, got:\n{}",
+        diag_messages(&report)
+    );
+}
+
+#[test]
+fn rejects_unsupported_slice_iter_forms() {
+    let cases = [
+        (
+            "iter_mut",
+            "### `f(xs: &mut [u64; 4]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &mut [u64; 4]) -> u64 { for _ in xs.iter_mut() {} 0 }\n",
+            "checked",
+        ),
+        (
+            "mut ref iterator",
+            "### `f(xs: &mut [u64; 4]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &mut [u64; 4]) -> u64 { for _ in &mut *xs {} 0 }\n",
+            "checked",
+        ),
+        (
+            "unannotated slice iter",
+            "### `f(xs: &[u64]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &[u64]) -> u64 { for &_ in xs {} 0 }\n",
+            "checked",
+        ),
+        (
+            "duplicate enumerate binding",
+            "### `f(xs: &[u64; 4]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &[u64; 4]) -> u64 { for (i, &i) in xs.iter().enumerate() {} 0 }\n",
+            "checked",
+        ),
+        (
+            "assign to elem var",
+            "### `f(xs: &[u64]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &[u64]) -> u64 { // @invariant: true\n for &mut_x in xs { mut_x = 1; } 0 }\n",
+            "checked",
+        ),
+        (
+            "range enumerate",
+            "### `f() -> u64`\n- Returns `result == 0`\n",
+            "pub fn f() -> u64 { for (_, _) in (0..4).enumerate() {} 0 }\n",
+            "checked",
+        ),
+        (
+            "slice iter in bv mode",
+            "### `f(xs: &[u64; 4]) -> u64`\n- Returns `result == 0`\n",
+            "pub fn f(xs: &[u64; 4]) -> u64 { for &_ in xs {} 0 }\n",
+            "bv",
+        ),
+    ];
+    for (label, behavior, imp, overflow) in cases {
+        let spec = format!(
+            "# test/case\n\n## Permissions\n- Only: `pure`\n\n## Limits\n- Overflow: {overflow}\n- Panic: forbid\n\n## Behavior\n\n{behavior}"
+        );
+        let report = run_pair(&spec, imp);
+        assert!(
+            !report.passed,
+            "expected '{label}' to fail closed, but it passed"
+        );
+    }
+}

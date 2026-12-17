@@ -119,11 +119,10 @@ impl Invoice {
 }
 
 /// Sums four bounded line-item prices in cents.
-#[allow(clippy::needless_range_loop)]
 pub fn sum_four_items(items: &[u64; 4]) -> u64 {
     let mut total: u64 = 0;
-    for i in 0..items.len() {
-        total += items[i];
+    for &item in items {
+        total += item;
     }
     total
 }

@@ -1,12 +1,14 @@
-//! Bounded `for i in lo..hi` / `for i in lo..=hi` loop lowering via exact static unrolling
+//! Bounded `for` loop lowering (ranges `lo..hi` / `lo..=hi` and slice/array iterators
+//! `for x in s` / `for (i, x) in s.iter().enumerate()`) via exact static unrolling
 //! (Mode A, up to 32 iterations) and inductive Hoare-logic loop invariants (Mode B, via
 //! `// @invariant: <expr>` comments in the paired `.rs` file).
 
 use std::collections::BTreeMap;
 
-use syn::{Block, Expr, Pat, RangeLimits};
+use syn::Block;
 
 use crate::smt::expr::{ContractExpr, parse_contract_expr};
+use crate::smt::loop_header::{ElemBinding, LoopSource, parse_for_header};
 use crate::smt::loop_scan::{lower_range_pair, scan_modified_vars, static_rust_bound};
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::push_obligation;
@@ -22,8 +24,9 @@ pub(crate) fn lower_for_loop(
     ctx: &mut LowerCtx<'_>,
     fl: &syn::ExprForLoop,
 ) -> Result<SmtVal, String> {
-    let var_name = extract_loop_var(&fl.pat)?;
-    let (start_expr, end_expr, is_inclusive) = extract_range_bounds(&fl.expr)?;
+    let Some(header) = parse_for_header(ctx, &fl.pat, &fl.expr)? else {
+        return Ok(SmtVal::Unit);
+    };
     let line = fl.for_token.span.start().line;
     let raw_invs = ctx
         .module
@@ -33,21 +36,12 @@ pub(crate) fn lower_for_loop(
         .unwrap_or_default();
 
     if raw_invs.is_empty() {
-        lower_unrolled_loop(
-            ctx,
-            var_name.as_deref(),
-            start_expr,
-            end_expr,
-            is_inclusive,
-            &fl.body,
-        )
+        lower_unrolled_loop(ctx, header.idx_var.as_deref(), &header.source, &fl.body)
     } else {
         lower_inductive_loop(
             ctx,
-            var_name.as_deref(),
-            start_expr,
-            end_expr,
-            is_inclusive,
+            header.idx_var.as_deref(),
+            &header.source,
             &fl.body,
             line,
             &raw_invs,
@@ -55,81 +49,101 @@ pub(crate) fn lower_for_loop(
     }
 }
 
-fn extract_loop_var(pat: &Pat) -> Result<Option<String>, String> {
-    match pat {
-        Pat::Wild(_) => Ok(None),
-        Pat::Ident(pi) if pi.by_ref.is_none() && pi.subpat.is_none() => {
-            let name = pi.ident.to_string();
-            if name == "result" {
-                return Err(
-                    "`for` loop variable cannot be named `result` in SMT lowering (fail-closed)"
-                        .to_string(),
-                );
-            }
-            Ok(Some(name))
-        }
-        _ => Err(
-            "unsupported pattern in `for` loop (expected identifier or `_`; fail-closed)"
-                .to_string(),
-        ),
+fn bind_iter_vars(
+    ctx: &mut LowerCtx<'_>,
+    idx_var: Option<&str>,
+    idx_kind: IntKind,
+    idx_smt: &str,
+    elem: Option<&ElemBinding>,
+) {
+    if let Some(name) = idx_var {
+        ctx.bind_local(
+            name.to_string(),
+            SmtVal::Scalar {
+                ty: RustType::Int(idx_kind),
+                expr: idx_smt.to_string(),
+            },
+        );
+    }
+    if let Some(eb) = elem
+        && let Some(ename) = eb.name.as_deref()
+    {
+        ctx.bind_local(ename.to_string(), eb.value_at(idx_smt, ctx.overflow));
     }
 }
 
-fn extract_range_bounds(expr: &Expr) -> Result<(&Expr, &Expr, bool), String> {
-    let mut cur = expr;
-    loop {
-        match cur {
-            Expr::Paren(p) => cur = &p.expr,
-            Expr::Group(g) => cur = &g.expr,
-            Expr::Reference(r) => cur = &r.expr,
-            _ => break,
+fn restore_outer_binding(
+    env: &mut BTreeMap<String, SmtVal>,
+    orig_env: &BTreeMap<String, SmtVal>,
+    name: Option<&str>,
+) {
+    if let Some(name) = name {
+        match orig_env.get(name) {
+            Some(prev) => {
+                env.insert(name.to_string(), prev.clone());
+            }
+            None => {
+                env.remove(name);
+            }
         }
     }
-    let Expr::Range(r) = cur else {
-        return Err(
-            "only range-based `for i in lo..hi` / `for i in lo..=hi` loops are supported in SMT lowering (fail-closed)"
-                .to_string(),
-        );
-    };
-    let (Some(start), Some(end)) = (&r.start, &r.end) else {
-        return Err(
-            "unbounded `for` loop ranges are not supported in SMT lowering (fail-closed)"
-                .to_string(),
-        );
-    };
-    Ok((start, end, matches!(r.limits, RangeLimits::Closed(_))))
 }
 
 fn lower_unrolled_loop(
     ctx: &mut LowerCtx<'_>,
     var_name: Option<&str>,
-    start_expr: &Expr,
-    end_expr: &Expr,
-    is_inclusive: bool,
+    source: &LoopSource<'_>,
     body: &Block,
 ) -> Result<SmtVal, String> {
-    let (Some((lo_v, lo_kind)), Some((hi_raw, hi_kind))) = (
-        static_rust_bound(ctx, start_expr),
-        static_rust_bound(ctx, end_expr),
-    ) else {
-        return Err(
-            "symbolic `for` loop requires `// @invariant: <expr>` comments immediately before the loop or inside its opening `{` (fail-closed)"
-                .to_string(),
-        );
-    };
-    if let (Some(lk), Some(hk)) = (lo_kind, hi_kind)
-        && lk != hk
-    {
-        return Err(format!(
-            "mismatched integer types in `for` loop range ({lk:?} vs {hk:?})"
-        ));
-    }
-    let hi_excl = if is_inclusive {
-        hi_raw
-            .checked_add(1)
-            .ok_or_else(|| "inclusive `for` loop upper bound overflows i128".to_string())?
-    } else {
-        hi_raw
+    let (lo_v, hi_excl, idx_kind, elem) = match source {
+        LoopSource::Range {
+            start,
+            end,
+            is_inclusive,
+        } => {
+            let (Some((lo_v, lo_kind)), Some((hi_raw, hi_kind))) =
+                (static_rust_bound(ctx, start), static_rust_bound(ctx, end))
+            else {
+                return Err(
+                    "symbolic `for` loop requires `// @invariant: <expr>` comments immediately before the loop or inside its opening `{` (fail-closed)"
+                        .to_string(),
+                );
+            };
+            if let (Some(lk), Some(hk)) = (lo_kind, hi_kind)
+                && lk != hk
+            {
+                return Err(format!(
+                    "mismatched integer types in `for` loop range ({lk:?} vs {hk:?})"
+                ));
+            }
+            let hi_excl = if *is_inclusive {
+                hi_raw
+                    .checked_add(1)
+                    .ok_or_else(|| "inclusive `for` loop upper bound overflows i128".to_string())?
+            } else {
+                hi_raw
+            };
+            let idx_kind = lo_kind.or(hi_kind).unwrap_or(IntKind {
+                signed: lo_v < 0,
+                bits: ctx.ptr_bits,
+            });
+            (lo_v, hi_excl, idx_kind, None)
+        }
+        LoopSource::Slice { fixed_len, elem } => {
+            let Some(n) = fixed_len else {
+                return Err(
+                    "symbolic `for` loop over a slice requires `// @invariant: <expr>` comments immediately before the loop or inside its opening `{` (fail-closed)"
+                        .to_string(),
+                );
+            };
+            let hi_excl =
+                i128::try_from(*n).map_err(|_| "fixed-array length overflows i128".to_string())?;
+            let usize_kind = IntKind {
+                signed: false,
+                bits: ctx.ptr_bits,
+            };
+            (0, hi_excl, usize_kind, Some(elem))
+        }
     };
     let span = hi_excl.saturating_sub(lo_v);
     if span > MAX_UNROLL_ITERS {
@@ -140,10 +154,6 @@ fn lower_unrolled_loop(
     if span <= 0 {
         return Ok(SmtVal::Unit);
     }
-    let idx_kind = lo_kind.or(hi_kind).unwrap_or(IntKind {
-        signed: lo_v < 0,
-        bits: ctx.ptr_bits,
-    });
     validate_int_literal(idx_kind, lo_v)?;
     validate_int_literal(idx_kind, hi_excl - 1)?;
 
@@ -151,16 +161,9 @@ fn lower_unrolled_loop(
         if ctx.terminated {
             break;
         }
+        let idx_smt = idx_kind.smt_literal(iter_val, ctx.overflow);
         ctx.push_scope();
-        if let Some(name) = var_name {
-            ctx.bind_local(
-                name.to_string(),
-                SmtVal::Scalar {
-                    ty: RustType::Int(idx_kind),
-                    expr: idx_kind.smt_literal(iter_val, ctx.overflow),
-                },
-            );
-        }
+        bind_iter_vars(ctx, var_name, idx_kind, &idx_smt, elem);
         let res = ctx.lower_block(body, Some(&RustType::Unit));
         ctx.pop_scope();
         res?;
@@ -168,13 +171,11 @@ fn lower_unrolled_loop(
     Ok(SmtVal::Unit)
 }
 
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+#[allow(clippy::too_many_lines)]
 fn lower_inductive_loop(
     ctx: &mut LowerCtx<'_>,
     var_name: Option<&str>,
-    start_expr: &Expr,
-    end_expr: &Expr,
-    is_inclusive: bool,
+    source: &LoopSource<'_>,
     body: &Block,
     line: usize,
     raw_invs: &[String],
@@ -196,23 +197,52 @@ fn lower_inductive_loop(
         parsed_invs.push(parsed);
     }
 
-    let (idx_kind, lo_smt, hi_smt) = lower_range_pair(ctx, start_expr, end_expr)?;
-    if ctx.terminated {
-        return Ok(SmtVal::Unit);
-    }
-    let hi_excl = if is_inclusive {
-        format!("(+ {hi_smt} 1)")
-    } else {
-        hi_smt
+    let (idx_kind, lo_smt, hi_excl, eff_hi, elem) = match source {
+        LoopSource::Range {
+            start,
+            end,
+            is_inclusive,
+        } => {
+            let (idx_kind, lo_smt, hi_smt) = lower_range_pair(ctx, start, end)?;
+            if ctx.terminated {
+                return Ok(SmtVal::Unit);
+            }
+            let hi_excl = if *is_inclusive {
+                format!("(+ {hi_smt} 1)")
+            } else {
+                hi_smt
+            };
+            let eff_hi = format!("(ite (>= {hi_excl} {lo_smt}) {hi_excl} {lo_smt})");
+            (idx_kind, lo_smt, hi_excl, eff_hi, None)
+        }
+        LoopSource::Slice { elem, .. } => {
+            let usize_kind = IntKind {
+                signed: false,
+                bits: ctx.ptr_bits,
+            };
+            let len_smt = format!("(seq.len {})", elem.seq_smt);
+            (
+                usize_kind,
+                "0".to_string(),
+                len_smt.clone(),
+                len_smt,
+                Some(elem),
+            )
+        }
     };
-    let eff_hi = format!("(ite (>= {hi_excl} {lo_smt}) {hi_excl} {lo_smt})");
 
-    let modified = scan_modified_vars(body, var_name, &ctx.env, line)?;
+    let elem_name = elem.and_then(|eb| eb.name.as_deref());
+    let modified = scan_modified_vars(body, var_name, elem_name, &ctx.env, line)?;
     let outer_path = ctx.path_cond.clone();
     let orig_env = ctx.env.clone();
 
+    let inv_idx_var = var_name.or_else(|| {
+        (matches!(source, LoopSource::Slice { .. }) && !orig_env.contains_key("index"))
+            .then_some("index")
+    });
+
     // 1. Initiation (base case): outer_path => I(lo, orig_env).
-    let init_env = with_loop_var(&orig_env, var_name, idx_kind, &lo_smt);
+    let init_env = with_loop_var(&orig_env, inv_idx_var, idx_kind, &lo_smt);
     let init_smts = lower_invariants(ctx, &parsed_invs, &init_env, &outer_path)?;
     for (idx, smt) in init_smts.into_iter().enumerate() {
         push_obligation(
@@ -244,7 +274,7 @@ fn lower_inductive_loop(
         step_base_env.insert(v.clone(), sym_val);
     }
 
-    let step_inv_env = with_loop_var(&step_base_env, var_name, idx_kind, &i_sym);
+    let step_inv_env = with_loop_var(&step_base_env, inv_idx_var, idx_kind, &i_sym);
     let step_range = format!("(and (<= {lo_smt} {i_sym}) (< {i_sym} {eff_hi}))");
     let step_range_guard = conjoin(&outer_path, &step_range);
     let step_inv_smts = lower_invariants(ctx, &parsed_invs, &step_inv_env, &step_range_guard)?;
@@ -280,22 +310,14 @@ fn lower_inductive_loop(
         from_depth: ctx.from_depth,
     };
     child.push_scope();
-    if let Some(name) = var_name {
-        child.bind_local(
-            name.to_string(),
-            SmtVal::Scalar {
-                ty: RustType::Int(idx_kind),
-                expr: i_sym.clone(),
-            },
-        );
-    }
+    bind_iter_vars(&mut child, var_name, idx_kind, &i_sym, elem);
     let body_res = child.lower_block(body, Some(&RustType::Unit));
     child.pop_scope();
     body_res?;
 
     if !child.terminated {
         let next_i = format!("(+ {i_sym} 1)");
-        let next_env = with_loop_var(&child.env, var_name, idx_kind, &next_i);
+        let next_env = with_loop_var(&child.env, inv_idx_var, idx_kind, &next_i);
         let child_path = child.path_cond.clone();
         let next_smts = lower_invariants(&mut child, &parsed_invs, &next_env, &child_path)?;
         for (idx, smt) in next_smts.into_iter().enumerate() {
@@ -325,16 +347,8 @@ fn lower_inductive_loop(
 
     let mut not_ret_terms = Vec::new();
     for (k, (rg, rv, mut re)) in child.early_returns.into_iter().enumerate() {
-        if let Some(name) = var_name {
-            match orig_env.get(name) {
-                Some(prev) => {
-                    re.insert(name.to_string(), prev.clone());
-                }
-                None => {
-                    re.remove(name);
-                }
-            }
-        }
+        restore_outer_binding(&mut re, &orig_env, var_name);
+        restore_outer_binding(&mut re, &orig_env, elem_name);
         let ret_flag = format!("__loop_{loop_id}_ret_{k}");
         ctx.extra_decls
             .push(format!("(declare-const {ret_flag} Bool)"));
@@ -371,7 +385,7 @@ fn lower_inductive_loop(
     }
 
     let exit_guard = conjoin(&outer_path, &no_early_ret);
-    let exit_env = with_loop_var(&ctx.env, var_name, idx_kind, &eff_hi);
+    let exit_env = with_loop_var(&ctx.env, inv_idx_var, idx_kind, &eff_hi);
     let exit_smts = lower_invariants(ctx, &parsed_invs, &exit_env, &exit_guard)?;
     // Push watermark after any exit-invariant sub-obligations before assuming the exit invariant.
     ctx.call_assumption_starts
