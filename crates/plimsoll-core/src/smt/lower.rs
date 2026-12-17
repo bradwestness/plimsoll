@@ -7,11 +7,12 @@ use syn::{Block, Expr, ExprIf, Pat, Stmt};
 use crate::analyzer::ParsedModule;
 use crate::analyzer::exports::type_to_compact_string;
 use crate::smt::expr::ContractExpr;
-use crate::smt::payload::{VariantPayloadType, construct_payload_variant, resolve_payload_variant};
+use crate::smt::payload::resolve_enum_variant_in_module;
+use crate::smt::registry::ImportedScope;
 use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
 use crate::smt::value::validate_int_literal;
 use crate::smt::{calls, contract_lower, pattern, rust_ops, slices, structs};
-use crate::spec::{OverflowMode, PanicMode, PointerWidth};
+use crate::spec::{OverflowMode, PanicMode, PointerWidth, SpecDocument};
 
 /// Lowering context carrying active bindings, path condition, and collected obligations.
 pub struct LowerCtx<'a> {
@@ -21,8 +22,14 @@ pub struct LowerCtx<'a> {
     pub panic_mode: PanicMode,
     /// Target pointer width in bits (`32` or `64`).
     pub ptr_bits: u32,
-    /// Parsed Rust module (enums & structs).
+    /// Parsed Rust module (enums & structs, merged with imported verified types).
     pub module: &'a ParsedModule,
+    /// Current specification document (for intra-module verified calls).
+    pub spec: &'a SpecDocument,
+    /// Imported verified modules (cross-module pure calls, types, `From` impls, invariants).
+    pub imported: &'a ImportedScope,
+    /// Name of the function currently being verified (for recursion/cycle detection).
+    pub current_fn: String,
     /// Constant integer values from `## Constants`.
     pub constants: BTreeMap<String, i128>,
     /// Active variable environment.
@@ -37,6 +44,17 @@ pub struct LowerCtx<'a> {
     pub path_cond: String,
     /// Proof obligations `(description, smt_bool_formula)`.
     pub obligations: Vec<(String, String)>,
+    /// Watermark pairs `(obligations_end, extra_assumptions_len)` preventing callee postconditions
+    /// from being assumed while discharging earlier obligations or the callee's own preconditions.
+    pub call_assumption_starts: Vec<(usize, usize)>,
+    /// Fresh SMT declarations emitted during modular call lowering.
+    pub extra_decls: Vec<String>,
+    /// Callee postcondition, range, and congruence assumptions emitted during modular calls.
+    pub extra_assumptions: Vec<String>,
+    /// Monotonic counter for fresh modular call return symbols.
+    pub call_counter: usize,
+    /// Earlier pure calls `(canonical_callee_id, arg_vals, ret_val)` for congruence axioms.
+    pub prior_calls: Vec<(String, Vec<SmtVal>, SmtVal)>,
     /// Early `return` values `(guard_cond, val, env_at_return)`.
     pub early_returns: Vec<(String, SmtVal, BTreeMap<String, SmtVal>)>,
     /// Stack of lexical block frames mapping shadowed names to their prior outer binding.
@@ -48,6 +66,15 @@ pub struct LowerCtx<'a> {
 }
 
 impl LowerCtx<'_> {
+    /// Returns the prefix length of `self.extra_assumptions` visible to obligation at `obl_idx`.
+    pub fn assumption_limit_for_obligation(&self, obl_idx: usize) -> usize {
+        for &(obl_end, assump_len) in &self.call_assumption_starts {
+            if obl_idx < obl_end {
+                return assump_len;
+            }
+        }
+        self.extra_assumptions.len()
+    }
     /// Returns the configured [`PointerWidth`] matching `self.ptr_bits`.
     pub fn pointer_width(&self) -> PointerWidth {
         if self.ptr_bits == 32 {
@@ -68,53 +95,13 @@ impl LowerCtx<'_> {
 
     /// Resolves a unit enum variant or a unit variant of a payload enum (`Enum::Variant` or unique bare `Variant`).
     pub fn resolve_enum_variant(&self, name: &str) -> Option<SmtVal> {
-        let resolved = if let Some(rest) = name.strip_prefix("Self::") {
-            let st = self.self_type.as_deref()?;
-            format!("{st}::{rest}")
-        } else {
-            name.to_string()
-        };
-        if let Ok(Some((enum_name, variants, idx))) =
-            resolve_payload_variant(self.module, self.pointer_width(), &resolved)
-        {
-            if matches!(variants[idx].payload, VariantPayloadType::Unit) {
-                return Some(construct_payload_variant(
-                    &enum_name,
-                    &variants,
-                    idx,
-                    BTreeMap::new(),
-                    self.overflow,
-                ));
-            }
-            return None;
-        }
-        if let Some((enum_name, var_name)) = resolved.split_once("::") {
-            let variants = self.module.enums.get(enum_name)?;
-            let idx = variants.iter().position(|v| v == var_name)?;
-            return Some(SmtVal::Scalar {
-                ty: RustType::Enum {
-                    name: enum_name.to_string(),
-                    variants: variants.clone(),
-                },
-                expr: idx.to_string(),
-            });
-        }
-        let mut found = None;
-        for (enum_name, variants) in &self.module.enums {
-            if let Some(idx) = variants.iter().position(|v| v == &resolved) {
-                if found.is_some() {
-                    return None;
-                }
-                found = Some(SmtVal::Scalar {
-                    ty: RustType::Enum {
-                        name: enum_name.clone(),
-                        variants: variants.clone(),
-                    },
-                    expr: idx.to_string(),
-                });
-            }
-        }
-        found
+        resolve_enum_variant_in_module(
+            self.module,
+            self.self_type.as_deref(),
+            self.pointer_width(),
+            self.overflow,
+            name,
+        )
     }
 
     /// Lowers a VerifiedMark contract expression in `env` under `guard`, recording soundness obligations.

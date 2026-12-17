@@ -5,13 +5,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use syn::{Expr, ExprAssign, ExprStruct, ExprTry};
 
+use crate::smt::from_conv::lower_from_conversion;
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::emit_int_binop;
 use crate::smt::payload::{VariantPayloadType, construct_payload_variant, resolve_payload_variant};
 use crate::smt::types::RustType;
 use crate::smt::value::{SmtVal, same_rust_type};
-
-const MAX_FROM_DEPTH: usize = 8;
 
 /// Lowers `MyStruct { a: 1, b, ..base }` and `MyEnum::StructVariant { x: 1, y: 2 }`.
 pub fn lower_struct_expr(
@@ -223,74 +222,6 @@ pub fn lower_try_expr(ctx: &mut LowerCtx<'_>, try_expr: &ExprTry) -> Result<SmtV
     }
 }
 
-/// Converts `src_val` (of `src_ty`) into `dst_ty` using identity `From<T> for T` or a verified
-/// `impl From<Src> for Dst` declared in the current module.
-pub fn lower_from_conversion(
-    ctx: &mut LowerCtx<'_>,
-    src_val: SmtVal,
-    src_ty: &RustType,
-    dst_ty: &RustType,
-    guard: &str,
-) -> Result<SmtVal, String> {
-    if same_rust_type(src_ty, dst_ty) {
-        return Ok(src_val);
-    }
-    if let (RustType::Int(src_k), RustType::Int(dst_k)) = (src_ty, dst_ty)
-        && is_lossless_int_from(*src_k, *dst_k)
-    {
-        return lower_lossless_int_from(&src_val, *src_k, *dst_k, ctx.overflow);
-    }
-    if ctx.from_depth >= MAX_FROM_DEPTH {
-        return Err(
-            "maximum `From::from` conversion depth exceeded (possible cycle; fail-closed)"
-                .to_string(),
-        );
-    }
-    let src_key = rust_type_key(src_ty);
-    let dst_key = rust_type_key(dst_ty);
-    let Some(fi) = ctx
-        .module
-        .from_impls
-        .get(&(src_key.clone(), dst_key.clone()))
-    else {
-        return Err(format!(
-            "no verified `impl From<{src_key}> for {dst_key}>` found in module (fail-closed)"
-        ));
-    };
-
-    let mut child_env = BTreeMap::new();
-    child_env.insert(fi.param_name.clone(), src_val);
-    let mut child = LowerCtx {
-        overflow: ctx.overflow,
-        panic_mode: ctx.panic_mode,
-        ptr_bits: ctx.ptr_bits,
-        module: ctx.module,
-        constants: ctx.constants.clone(),
-        old_env: child_env.clone(),
-        env: child_env,
-        ret_type: dst_ty.clone(),
-        self_type: Some(fi.target_ty.clone()),
-        path_cond: guard.to_string(),
-        obligations: Vec::new(),
-        early_returns: Vec::new(),
-        shadow_stack: Vec::new(),
-        terminated: false,
-        from_depth: ctx.from_depth + 1,
-    };
-
-    let tail = child.lower_block(&fi.block, Some(dst_ty))?;
-    let (res_val, _) = child.finalize_returns(tail)?;
-    ctx.obligations.extend(child.obligations);
-
-    if !same_rust_type(&res_val.rust_type(), dst_ty) {
-        return Err(format!(
-            "`From<{src_key}>::from` returned {:?}, expected {dst_ty:?}",
-            res_val.rust_type()
-        ));
-    }
-    Ok(res_val)
-}
-
 /// Lowers direct or nested struct field assignments (`self.a.b = v`) and local reassignments (`x = v`).
 pub fn lower_assign(ctx: &mut LowerCtx<'_>, assign: &ExprAssign) -> Result<SmtVal, String> {
     let Some((root, path)) = extract_field_chain(&assign.left) else {
@@ -397,39 +328,6 @@ fn extract_field_chain(expr: &Expr) -> Option<(String, Vec<String>)> {
         }
         _ => None,
     }
-}
-
-fn is_lossless_int_from(src: crate::smt::types::IntKind, dst: crate::smt::types::IntKind) -> bool {
-    src.bits < dst.bits && (src.signed == dst.signed || (!src.signed && dst.signed))
-}
-
-fn lower_lossless_int_from(
-    src_val: &SmtVal,
-    src_k: crate::smt::types::IntKind,
-    dst_k: crate::smt::types::IntKind,
-    overflow: crate::spec::OverflowMode,
-) -> Result<SmtVal, String> {
-    let (_, smt) = src_val.as_scalar()?;
-    let expr = if crate::smt::types::is_bv_mode(overflow) {
-        let src_w = src_k.bv_width(overflow);
-        let dst_w = dst_k.bv_width(overflow);
-        if dst_w > src_w {
-            let ext = if src_k.signed {
-                "sign_extend"
-            } else {
-                "zero_extend"
-            };
-            format!("((_ {ext} {}) {smt})", dst_w - src_w)
-        } else {
-            smt.to_string()
-        }
-    } else {
-        smt.to_string()
-    };
-    Ok(SmtVal::Scalar {
-        ty: RustType::Int(dst_k),
-        expr,
-    })
 }
 
 fn read_field_chain<'a>(val: &'a SmtVal, path: &[String]) -> Result<&'a SmtVal, String> {

@@ -323,6 +323,7 @@ dependencies = [
 name = "harbor-shell"
 version = "0.1.0"
 dependencies = [
+ "harbor-core",
  "plimsoll",
 ]
 

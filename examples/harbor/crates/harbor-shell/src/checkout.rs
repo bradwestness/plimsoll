@@ -1,5 +1,7 @@
 //! Stateful order checkout and refund workflows paired with `checkout.rs.v.md`.
 
+use harbor_core::wire::{is_safe_order_id, is_supported_currency};
+
 /// Zero-dependency capability trait injected by callers (auto-bridged to `SimHost` by Plimsoll).
 pub trait CheckoutHost {
     /// Returns the current timestamp in Unix epoch milliseconds.
@@ -27,6 +29,9 @@ pub trait CheckoutHost {
 
 /// Charges an unpaid, unexpired order and records a timestamped receipt.
 pub fn checkout_order(host: &mut impl CheckoutHost, order_id: &str) -> String {
+    if !is_safe_order_id(order_id) {
+        return format!("invalid_order_id:{order_id}");
+    }
     let key = format!("order:{order_id}");
     let Some(raw) = host.db_get(&key) else {
         return format!("not_found:{order_id}");
@@ -47,10 +52,15 @@ pub fn checkout_order(host: &mut impl CheckoutHost, order_id: &str) -> String {
         host.write_stdout(&format!("expired {order_id}\n"));
         return format!("expired:{order_id}");
     }
-    let currency = host.fs_read("config/currency.txt").map_or_else(
+    let raw_currency = host.fs_read("config/currency.txt").map_or_else(
         || "USD".to_string(),
         |b| String::from_utf8_lossy(b).trim().to_string(),
     );
+    let currency = if is_supported_currency(&raw_currency) {
+        raw_currency
+    } else {
+        "USD".to_string()
+    };
     let req_body =
         format!("{{\"order_id\":\"{order_id}\",\"cents\":{cents},\"currency\":\"{currency}\"}}");
     match host.http_request(
@@ -79,6 +89,9 @@ pub fn checkout_order(host: &mut impl CheckoutHost, order_id: &str) -> String {
 
 /// Refunds a previously paid order and removes its persisted receipt.
 pub fn refund_order(host: &mut impl CheckoutHost, order_id: &str) -> String {
+    if !is_safe_order_id(order_id) {
+        return format!("invalid_order_id:{order_id}");
+    }
     let key = format!("order:{order_id}");
     let Some(raw) = host.db_get(&key) else {
         return format!("not_found:{order_id}");

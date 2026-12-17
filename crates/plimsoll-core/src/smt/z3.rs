@@ -219,3 +219,124 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
         ))),
     }
 }
+
+/// Discharges a slice of SMT-LIB2 proof obligations against Z3 under `decls` and `assumptions`.
+pub(crate) fn discharge_obligations(
+    obligations: &[(String, String)],
+    decls: &[String],
+    assumptions: &[String],
+    enum_var_types: &BTreeMap<String, Vec<String>>,
+    spec_fn: &crate::spec::SpecFunction,
+    spec_path: &str,
+    z3_cfg: &Z3Config,
+) -> Result<crate::smt::verify::ProofOutcome, PlimsollError> {
+    let mut cache_hits = 0usize;
+    let mut diagnostics = Vec::new();
+    for (label, goal) in obligations {
+        let mut script = String::from("(set-logic ALL)\n");
+        for d in decls {
+            script.push_str(d);
+            script.push('\n');
+        }
+        for a in assumptions {
+            script.push_str("(assert ");
+            script.push_str(a);
+            script.push_str(")\n");
+        }
+        script.push_str("(assert (not ");
+        script.push_str(goal);
+        script.push_str("))\n(check-sat)\n(get-model)\n");
+
+        match run_smt(&script, z3_cfg)? {
+            Z3Verdict::Proved { cached } => {
+                if cached {
+                    cache_hits += 1;
+                }
+            }
+            Z3Verdict::Refuted { mut witness } => {
+                for (var, variants) in enum_var_types {
+                    if let Some(raw_val) = witness.get(var)
+                        && let Ok(idx) = raw_val.parse::<usize>()
+                        && let Some(vname) = variants.get(idx)
+                    {
+                        witness.insert(var.clone(), vname.clone());
+                    }
+                }
+                diagnostics.push(
+                    crate::spec::Diagnostic::error(
+                        "proof",
+                        format!("proof obligation failed for '{}': {label}", spec_fn.name),
+                    )
+                    .with_spec(spec_path)
+                    .with_target(&spec_fn.name)
+                    .with_line(spec_fn.line)
+                    .with_witness(witness),
+                );
+            }
+            Z3Verdict::Unknown(reason) => {
+                diagnostics.push(
+                    crate::spec::Diagnostic::error(
+                        "proof",
+                        format!("Z3 inconclusive for '{}' ({label}): {reason}", spec_fn.name),
+                    )
+                    .with_spec(spec_path)
+                    .with_target(&spec_fn.name)
+                    .with_line(spec_fn.line),
+                );
+            }
+        }
+    }
+
+    Ok(crate::smt::verify::ProofOutcome {
+        proved: diagnostics.is_empty(),
+        cache_hits,
+        diagnostics,
+    })
+}
+
+/// Discharges body/postcondition obligations respecting modular-call assumption watermarks
+/// so a callee's postconditions are never assumed while proving earlier obligations or its own preconditions.
+pub(crate) fn discharge_watermarked_obligations(
+    ctx: &crate::smt::lower::LowerCtx<'_>,
+    decls: &[String],
+    base_assumptions: &[String],
+    enum_var_types: &BTreeMap<String, Vec<String>>,
+    spec_fn: &crate::spec::SpecFunction,
+    spec_path: &str,
+    z3_cfg: &Z3Config,
+) -> Result<crate::smt::verify::ProofOutcome, PlimsollError> {
+    if ctx.extra_assumptions.is_empty() {
+        return discharge_obligations(
+            &ctx.obligations,
+            decls,
+            base_assumptions,
+            enum_var_types,
+            spec_fn,
+            spec_path,
+            z3_cfg,
+        );
+    }
+    let mut total_hits = 0usize;
+    let mut all_diags = Vec::new();
+    for (idx, obl) in ctx.obligations.iter().enumerate() {
+        let limit = ctx.assumption_limit_for_obligation(idx);
+        let mut scoped = base_assumptions.to_vec();
+        scoped.extend_from_slice(&ctx.extra_assumptions[..limit]);
+        let one = discharge_obligations(
+            std::slice::from_ref(obl),
+            decls,
+            &scoped,
+            enum_var_types,
+            spec_fn,
+            spec_path,
+            z3_cfg,
+        )?;
+        total_hits += one.cache_hits;
+        all_diags.extend(one.diagnostics);
+    }
+    Ok(crate::smt::verify::ProofOutcome {
+        proved: all_diags.is_empty(),
+        cache_hits: total_hits,
+        diagnostics: all_diags,
+    })
+}

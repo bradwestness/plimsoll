@@ -156,7 +156,7 @@ impl SmtVal {
                     name: n2,
                     fields: f2,
                 },
-            ) if n1 == n2 && f1.len() == f2.len() => {
+            ) if short_type_name(n1) == short_type_name(n2) && f1.len() == f2.len() => {
                 let mut merged = BTreeMap::new();
                 for (k, v1) in f1 {
                     let v2 = f2
@@ -227,7 +227,7 @@ impl SmtVal {
                     name: n2,
                     fields: f2,
                 },
-            ) if n1 == n2 && f1.len() == f2.len() => {
+            ) if short_type_name(n1) == short_type_name(n2) && f1.len() == f2.len() => {
                 let mut parts = Vec::new();
                 for (k, v1) in f1 {
                     let v2 = f2
@@ -257,7 +257,9 @@ pub(crate) fn same_rust_type(t1: &RustType, t2: &RustType) -> bool {
         | (RustType::Bytes, RustType::Bytes)
         | (RustType::Unit, RustType::Unit) => true,
         (RustType::Int(k1), RustType::Int(k2)) => k1 == k2,
-        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => n1 == n2,
+        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => {
+            short_type_name(n1) == short_type_name(n2)
+        }
         (
             RustType::PayloadEnum {
                 name: n1,
@@ -267,7 +269,7 @@ pub(crate) fn same_rust_type(t1: &RustType, t2: &RustType) -> bool {
                 name: n2,
                 variants: v2,
             },
-        ) => n1 == n2 && v1 == v2,
+        ) => short_type_name(n1) == short_type_name(n2) && v1 == v2,
         (RustType::Option(a), RustType::Option(b)) => same_rust_type(a, b),
         (RustType::Result(o1, e1), RustType::Result(o2, e2)) => {
             same_rust_type(o1, o2) && same_rust_type(e1, e2)
@@ -282,7 +284,7 @@ pub(crate) fn same_rust_type(t1: &RustType, t2: &RustType) -> bool {
                 fields: f2,
             },
         ) => {
-            n1 == n2
+            short_type_name(n1) == short_type_name(n2)
                 && f1.len() == f2.len()
                 && f1.iter().all(|(k1, ft1)| {
                     f2.iter()
@@ -294,6 +296,10 @@ pub(crate) fn same_rust_type(t1: &RustType, t2: &RustType) -> bool {
     }
 }
 
+pub(crate) fn short_type_name(name: &str) -> &str {
+    name.rsplit("::").next().unwrap_or(name)
+}
+
 /// Returns `true` when two [`RustType`] values have compatible SMT sorts under `overflow`.
 pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowMode) -> bool {
     match (t1, t2) {
@@ -301,7 +307,9 @@ pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowM
         | (RustType::Str, RustType::Str)
         | (RustType::Bytes, RustType::Bytes)
         | (RustType::Unit, RustType::Unit) => true,
-        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => n1 == n2,
+        (RustType::Enum { name: n1, .. }, RustType::Enum { name: n2, .. }) => {
+            short_type_name(n1) == short_type_name(n2)
+        }
         (
             RustType::PayloadEnum {
                 name: n1,
@@ -311,7 +319,10 @@ pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowM
                 name: n2,
                 variants: v2,
             },
-        ) => n1 == n2 && payload_variants_compatible(v1, v2, overflow),
+        ) => {
+            short_type_name(n1) == short_type_name(n2)
+                && payload_variants_compatible(v1, v2, overflow)
+        }
         (RustType::Int(k1), RustType::Int(k2)) => k1 == k2 || !is_bv_mode(overflow),
         (RustType::Option(a), RustType::Option(b)) => types_compatible(a, b, overflow),
         (RustType::Result(o1, e1), RustType::Result(o2, e2)) => {
@@ -327,7 +338,7 @@ pub(crate) fn types_compatible(t1: &RustType, t2: &RustType, overflow: OverflowM
                 fields: f2,
             },
         ) => {
-            n1 == n2
+            short_type_name(n1) == short_type_name(n2)
                 && f1.len() == f2.len()
                 && f1.iter().all(|(k1, ft1)| {
                     f2.iter()

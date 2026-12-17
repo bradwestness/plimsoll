@@ -1,5 +1,6 @@
 //! `rustc` compilation and timeout-bounded execution for Stage 8 scenario/fuzz harnesses.
 
+use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -11,6 +12,7 @@ use sha2::{Digest, Sha256};
 use tempfile::TempDir;
 
 use crate::limits::clamp_timeout_secs;
+use crate::runner::deps::{CompiledDep, compile_local_path_deps};
 use crate::runner::sim_runtime::EMBEDDED_PLIMSOLL_SIM_LIB;
 
 static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
@@ -26,9 +28,11 @@ pub struct RunOutput {
     pub stderr: String,
 }
 
-/// Compiles `rs_src` + `harness_src` with `rustc --edition 2024` and executes the binary.
+/// Compiles `rs_src` + `harness_src` with `rustc --edition 2024` (linking any self-contained
+/// local Cargo path dependencies of `impl_path`'s crate) and executes the binary.
 pub fn compile_and_run_harness(
     rs_src: &str,
+    impl_path: Option<&Path>,
     has_no_std_attr: bool,
     harness_src: &str,
     cache_dir: Option<&Path>,
@@ -39,13 +43,22 @@ pub fn compile_and_run_harness(
     let work = TempDir::new().map_err(|e| format!("failed to create runner temp dir: {e}"))?;
 
     let plimsoll_rlib = ensure_sim_rlib(&rustc, &rustc_ver, cache_dir, work.path())?;
-    let target_rlib =
-        compile_target_rlib(&rustc, rs_src, has_no_std_attr, &plimsoll_rlib, work.path())?;
+    let local_deps =
+        compile_local_path_deps(&rustc, &rustc_ver, impl_path, cache_dir, work.path())?;
+    let target_rlib = compile_target_rlib(
+        &rustc,
+        rs_src,
+        has_no_std_attr,
+        &plimsoll_rlib,
+        &local_deps,
+        work.path(),
+    )?;
     let bin_path = compile_harness_bin(
         &rustc,
         harness_src,
         &plimsoll_rlib,
         &target_rlib,
+        &local_deps,
         work.path(),
     )?;
 
@@ -142,6 +155,7 @@ fn compile_target_rlib(
     rs_src: &str,
     has_no_std_attr: bool,
     plimsoll_rlib: &Path,
+    local_deps: &[CompiledDep],
     work_dir: &Path,
 ) -> Result<PathBuf, String> {
     let impl_file = work_dir.join("target_impl.rs");
@@ -168,12 +182,15 @@ pub use __inner::*;
     let mut extern_arg = OsString::from("plimsoll=");
     extern_arg.push(plimsoll_rlib);
 
-    let out = Command::new(rustc)
-        .arg("--edition=2024")
+    let mut cmd = Command::new(rustc);
+    cmd.arg("--edition=2024")
         .arg("--crate-type=rlib")
         .arg("--crate-name=plimsoll_target")
         .arg("--extern")
-        .arg(extern_arg)
+        .arg(extern_arg);
+    attach_local_deps(&mut cmd, local_deps);
+
+    let out = cmd
         .arg(&root_file)
         .arg("-o")
         .arg(&target_rlib)
@@ -194,6 +211,7 @@ fn compile_harness_bin(
     harness_src: &str,
     plimsoll_rlib: &Path,
     target_rlib: &Path,
+    local_deps: &[CompiledDep],
     work_dir: &Path,
 ) -> Result<PathBuf, String> {
     let harness_file = work_dir.join("harness.rs");
@@ -223,6 +241,7 @@ fn compile_harness_bin(
         dep_arg.push(parent);
         cmd.arg("-L").arg(dep_arg);
     }
+    attach_local_deps(&mut cmd, local_deps);
     let out = cmd
         .arg(&harness_file)
         .arg("-o")
@@ -237,6 +256,24 @@ fn compile_harness_bin(
         ));
     }
     Ok(bin_path)
+}
+
+fn attach_local_deps(cmd: &mut Command, local_deps: &[CompiledDep]) {
+    let mut dep_dirs = BTreeSet::new();
+    for dep in local_deps {
+        let mut ext = OsString::from(&dep.alias);
+        ext.push("=");
+        ext.push(&dep.rlib_path);
+        cmd.arg("--extern").arg(ext);
+        if let Some(parent) = dep.rlib_path.parent() {
+            dep_dirs.insert(parent.to_path_buf());
+        }
+    }
+    for dir in dep_dirs {
+        let mut dep_arg = OsString::from("dependency=");
+        dep_arg.push(&dir);
+        cmd.arg("-L").arg(dep_arg);
+    }
 }
 
 fn run_with_timeout(bin_path: &Path, timeout: Duration) -> Result<RunOutput, String> {

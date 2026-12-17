@@ -30,3 +30,23 @@ Classifies an HTTP `(method, path)` pair into a closed [`Route`] enum using Z3-p
 
 #### Fuzz (32 runs, `path`: ascii(0..=32))
 - `classify_route("DELETE", path) == Route::NotFound`
+
+### `is_valid_checkout_target(order_id: &str, currency: &str) -> bool`
+
+Validates a checkout target by composing verified pure validators from `harbor_core::wire` across crate boundaries.
+
+- When `order_id == ""`, returns `result == false`
+- When `contains(order_id, "/")`, returns `result == false`
+- When `currency != "USD" and currency != "EUR" and currency != "GBP"`, returns `result == false`
+- When `order_id == "ord_1001" and currency == "USD"`, returns `result == true`
+
+| order_id | currency | returns |
+| --- | --- | --- |
+| "ord_1001" | "USD" | true |
+| "ord_1001" | "EUR" | true |
+| "ord_1001" | "JPY" | false |
+| "ord_../etc" | "USD" | false |
+| "" | "USD" | false |
+
+#### Fuzz (32 runs, `order_id`: ascii(0..=32))
+- `is_valid_checkout_target(order_id, "JPY") == false`

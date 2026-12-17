@@ -10,4 +10,5 @@ Capability-confined stateful business logic for Harbor Checkout (verified via Sc
 - Panic: forbid
 
 ## Dependencies
-- Only: `none`
+- Only: `harbor-core`
+- `harbor-core`: `pure`

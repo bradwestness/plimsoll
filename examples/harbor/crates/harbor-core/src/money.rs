@@ -90,24 +90,7 @@ pub fn build_invoice(
     if tax_bps > MAX_TAX_BPS {
         return Err(InvoiceErr::InvalidTaxRate);
     }
-    let discount_res: Result<u64, DiscountErr> = match discount {
-        Discount::None => Ok(0),
-        Discount::FlatCents(flat) => {
-            if flat > subtotal_cents {
-                Err(DiscountErr::ExceedsSubtotal)
-            } else {
-                Ok(flat)
-            }
-        }
-        Discount::Percent(pct) => {
-            if pct > MAX_DISCOUNT_PCT {
-                Err(DiscountErr::PercentTooHigh)
-            } else {
-                Ok((subtotal_cents * u64::from(pct)) / 100)
-            }
-        }
-    };
-    let discount_cents = discount_res?;
+    let discount_cents = compute_discount(subtotal_cents, discount)?;
     let net_cents = subtotal_cents - discount_cents;
     let tax_cents = (net_cents * tax_bps) / 10_000;
     let total_cents = net_cents + tax_cents;

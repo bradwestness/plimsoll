@@ -53,6 +53,13 @@ Charges an unpaid, unexpired order via the virtual payment gateway, persists `pa
 - Then `fs["receipts/ord_3.txt"] is absent`
 - Then `http POST "https://pay.harbor.test/charge" was called`
 
+#### Scenario: unsafe order id is rejected via verified harbor-core before any I/O
+- Given `clock = "2026-01-01T00:00:00Z"`
+- Given `http POST "https://pay.harbor.test/charge" -> 200 '{"tx":"tx_bad"}'`
+- When `checkout_order("ord_../escape")`
+- Then `returns == "invalid_order_id:ord_../escape"`
+- Then `http POST "https://pay.harbor.test/charge" was not called`
+
 ### `refund_order(host: &mut impl CheckoutHost, order_id: &str) -> String`
 
 Refunds a previously paid order via the payment gateway, marks it `refunded` in `db`, and removes its receipt file from `fs`.
