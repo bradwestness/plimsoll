@@ -2,13 +2,13 @@
 
 use std::collections::BTreeMap;
 
+use crate::smt::contract_calls::lower_contract_call;
 use crate::smt::expr::{BinOp, ContractExpr, UnaryOp};
 use crate::smt::lower::LowerCtx;
-use crate::smt::ops::{emit_contract_int_binop, push_obligation};
-use crate::smt::types::{
-    IntKind, RustType, infer_int_kind, is_bv_mode, smt_is_ascii_expr, smt_string_literal,
-};
-use crate::smt::value::{SmtVal, types_compatible};
+use crate::smt::ops::emit_contract_int_binop;
+use crate::smt::slices::{lower_contract_u8_byte, smt_bytes_from_u8_vals, smt_bytes_literal};
+use crate::smt::types::{RustType, infer_int_kind, is_bv_mode, smt_string_literal};
+use crate::smt::value::{SmtVal, validate_int_literal};
 
 /// Lowers a parsed VerifiedMark [`ContractExpr`] into an [`SmtVal`] under `guard`, collecting
 /// any soundness obligations (such as `is_ascii` requirements for `len(str)`).
@@ -28,14 +28,14 @@ pub fn lower_contract(
     scope.lower(expr, env, expected)
 }
 
-struct ContractScope<'a, 'b> {
-    ctx: &'a LowerCtx<'a>,
-    guard: String,
-    obligations: &'b mut Vec<(String, String)>,
+pub(crate) struct ContractScope<'a, 'b> {
+    pub(crate) ctx: &'a LowerCtx<'a>,
+    pub(crate) guard: String,
+    pub(crate) obligations: &'b mut Vec<(String, String)>,
 }
 
 impl ContractScope<'_, '_> {
-    fn with_guard<T>(
+    pub(crate) fn with_guard<T>(
         &mut self,
         extra: &str,
         f: impl FnOnce(&mut Self) -> Result<T, String>,
@@ -51,7 +51,7 @@ impl ContractScope<'_, '_> {
         res
     }
 
-    fn lower(
+    pub(crate) fn lower(
         &mut self,
         expr: &ContractExpr,
         env: &BTreeMap<String, SmtVal>,
@@ -64,6 +64,9 @@ impl ContractScope<'_, '_> {
             }),
             ContractExpr::Int(v) => {
                 let kind = infer_int_kind("", expected);
+                if is_bv_mode(self.ctx.overflow) {
+                    validate_int_literal(kind, *v)?;
+                }
                 Ok(SmtVal::Scalar {
                     ty: RustType::Int(kind),
                     expr: kind.smt_literal(*v, self.ctx.overflow),
@@ -73,6 +76,20 @@ impl ContractScope<'_, '_> {
                 ty: RustType::Str,
                 expr: smt_string_literal(s)?,
             }),
+            ContractExpr::Bytes(b) => Ok(SmtVal::Scalar {
+                ty: RustType::Bytes,
+                expr: smt_bytes_literal(b),
+            }),
+            ContractExpr::ByteList(elems) => {
+                let mut vals = Vec::with_capacity(elems.len());
+                for elem in elems {
+                    vals.push(lower_contract_u8_byte(self, elem, env)?);
+                }
+                Ok(SmtVal::Scalar {
+                    ty: RustType::Bytes,
+                    expr: smt_bytes_from_u8_vals(&vals, self.ctx.overflow)?,
+                })
+            }
             ContractExpr::Ident(name) => self.lower_ident(name, env, expected),
             ContractExpr::Field { base, field } => match self.lower(base, env, None)? {
                 SmtVal::Struct { fields, .. } => fields
@@ -81,56 +98,15 @@ impl ContractScope<'_, '_> {
                     .ok_or_else(|| format!("unknown field '.{field}' in contract")),
                 _ => Err(format!("field '.{field}' on non-struct in contract")),
             },
-            ContractExpr::Call { name, args } => self.lower_call(name, args, env, expected),
-            ContractExpr::Unary { op, expr } => {
-                let inner = self.lower(expr, env, expected)?;
-                let (ty, smt) = inner.as_scalar()?;
-                match op {
-                    UnaryOp::Not => Ok(SmtVal::Scalar {
-                        ty: RustType::Bool,
-                        expr: format!("(not {smt})"),
-                    }),
-                    UnaryOp::Neg => match ty {
-                        RustType::Int(kind) => Ok(SmtVal::Scalar {
-                            ty: RustType::Int(*kind),
-                            expr: if is_bv_mode(self.ctx.overflow) {
-                                format!("(bvneg {smt})")
-                            } else {
-                                format!("(- {smt})")
-                            },
-                        }),
-                        _ => Err("unary `-` on non-integer in contract".to_string()),
-                    },
-                }
+            ContractExpr::Call { name, args } => {
+                lower_contract_call(self, name, args, env, expected)
             }
+            ContractExpr::Unary { op, expr } => self.lower_unary(*op, expr, env, expected),
             ContractExpr::IsVariant {
                 expr,
                 negated,
                 variant,
-            } => {
-                let target = self.lower(expr, env, None)?;
-                let raw = match (&target, variant.as_str()) {
-                    (SmtVal::Option { is_some, .. }, "Some") => is_some.clone(),
-                    (SmtVal::Option { is_some, .. }, "None") => format!("(not {is_some})"),
-                    (SmtVal::Result { is_ok, .. }, "Ok") => is_ok.clone(),
-                    (SmtVal::Result { is_ok, .. }, "Err") => format!("(not {is_ok})"),
-                    _ => {
-                        let ev = self
-                            .ctx
-                            .resolve_enum_variant(variant)
-                            .ok_or_else(|| format!("unknown variant '{variant}' in 'is' check"))?;
-                        SmtVal::eq_smt(&target, &ev, self.ctx.overflow)?
-                    }
-                };
-                Ok(SmtVal::Scalar {
-                    ty: RustType::Bool,
-                    expr: if *negated {
-                        format!("(not {raw})")
-                    } else {
-                        raw
-                    },
-                })
-            }
+            } => self.lower_is_variant(expr, *negated, variant, env),
             ContractExpr::IfThenElse {
                 cond,
                 then_expr,
@@ -147,6 +123,132 @@ impl ContractScope<'_, '_> {
             }
             ContractExpr::Binary { op, lhs, rhs } => self.lower_binop(*op, lhs, rhs, env, expected),
         }
+    }
+
+    fn lower_unary(
+        &mut self,
+        op: UnaryOp,
+        expr: &ContractExpr,
+        env: &BTreeMap<String, SmtVal>,
+        expected: Option<&RustType>,
+    ) -> Result<SmtVal, String> {
+        if op == UnaryOp::Neg
+            && let ContractExpr::Int(v) = expr
+        {
+            let kind = infer_int_kind("", expected);
+            let neg = v
+                .checked_neg()
+                .ok_or_else(|| format!("integer literal -{v} overflows i128"))?;
+            if is_bv_mode(self.ctx.overflow) {
+                validate_int_literal(kind, neg)?;
+            }
+            return Ok(SmtVal::Scalar {
+                ty: RustType::Int(kind),
+                expr: kind.smt_literal(neg, self.ctx.overflow),
+            });
+        }
+        let inner = self.lower(expr, env, expected)?;
+        let (ty, smt) = inner.as_scalar()?;
+        match op {
+            UnaryOp::Not => Ok(SmtVal::Scalar {
+                ty: RustType::Bool,
+                expr: format!("(not {smt})"),
+            }),
+            UnaryOp::Neg => match ty {
+                RustType::Int(kind) => Ok(SmtVal::Scalar {
+                    ty: RustType::Int(*kind),
+                    expr: if is_bv_mode(self.ctx.overflow) {
+                        format!("(bvneg {smt})")
+                    } else {
+                        format!("(- {smt})")
+                    },
+                }),
+                _ => Err("unary `-` on non-integer in contract".to_string()),
+            },
+        }
+    }
+
+    fn lower_is_variant(
+        &mut self,
+        expr: &ContractExpr,
+        negated: bool,
+        variant: &str,
+        env: &BTreeMap<String, SmtVal>,
+    ) -> Result<SmtVal, String> {
+        let target = self.lower(expr, env, None)?;
+        let raw = match (&target, variant) {
+            (SmtVal::Option { is_some, .. }, "Some") => is_some.clone(),
+            (SmtVal::Option { is_some, .. }, "None") => format!("(not {is_some})"),
+            (SmtVal::Result { is_ok, .. }, "Ok") => is_ok.clone(),
+            (SmtVal::Result { is_ok, .. }, "Err") => format!("(not {is_ok})"),
+            (
+                SmtVal::PayloadEnum {
+                    name: enum_name,
+                    variants,
+                    tag,
+                    ..
+                },
+                v,
+            ) => {
+                let var_name = if let Some((en, vn)) = v.split_once("::") {
+                    if en != enum_name {
+                        return Err(format!(
+                            "variant '{v}' does not belong to enum '{enum_name}'"
+                        ));
+                    }
+                    vn
+                } else {
+                    v
+                };
+                let idx = variants
+                    .iter()
+                    .position(|pv| pv.name == var_name)
+                    .ok_or_else(|| {
+                        format!("unknown variant '{v}' for enum '{enum_name}' in 'is' check")
+                    })?;
+                format!("(= {tag} {idx})")
+            }
+            (
+                SmtVal::Scalar {
+                    ty:
+                        RustType::Enum {
+                            name: enum_name,
+                            variants,
+                        },
+                    expr: tag,
+                },
+                v,
+            ) => {
+                let var_name = if let Some((en, vn)) = v.split_once("::") {
+                    if en != enum_name {
+                        return Err(format!(
+                            "variant '{v}' does not belong to enum '{enum_name}'"
+                        ));
+                    }
+                    vn
+                } else {
+                    v
+                };
+                let idx = variants
+                    .iter()
+                    .position(|vn| vn == var_name)
+                    .ok_or_else(|| {
+                        format!("unknown variant '{v}' for enum '{enum_name}' in 'is' check")
+                    })?;
+                format!("(= {tag} {idx})")
+            }
+            _ => {
+                let ev = self
+                    .ctx
+                    .resolve_enum_variant(variant)
+                    .ok_or_else(|| format!("unknown variant '{variant}' in 'is' check"))?;
+                SmtVal::eq_smt(&target, &ev, self.ctx.overflow)?
+            }
+        };
+        Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: if negated { format!("(not {raw})") } else { raw },
+        })
     }
 
     fn lower_ident(
@@ -185,196 +287,6 @@ impl ContractScope<'_, '_> {
         Err(format!(
             "unknown identifier '{name}' in contract expression"
         ))
-    }
-
-    fn lower_call(
-        &mut self,
-        name: &str,
-        args: &[ContractExpr],
-        env: &BTreeMap<String, SmtVal>,
-        expected: Option<&RustType>,
-    ) -> Result<SmtVal, String> {
-        match name {
-            "old" if args.len() == 1 => self.lower(&args[0], &self.ctx.old_env, expected),
-            "Some" if args.len() == 1 => {
-                let inner_hint = match expected {
-                    Some(RustType::Option(t)) => Some((**t).clone()),
-                    _ => None,
-                };
-                let val = self.lower(&args[0], env, inner_hint.as_ref())?;
-                if let Some(ref exp_inner) = inner_hint
-                    && !types_compatible(&val.rust_type(), exp_inner, self.ctx.overflow)
-                {
-                    return Err(format!(
-                        "mismatched `Some(...)` payload type in contract (expected {exp_inner:?}, got {:?})",
-                        val.rust_type()
-                    ));
-                }
-                let inner_ty = val.rust_type();
-                Ok(SmtVal::Option {
-                    inner_ty,
-                    is_some: "true".to_string(),
-                    value: Box::new(val),
-                })
-            }
-            "Ok" | "Err" if args.len() == 1 => {
-                self.lower_result_ctor(name == "Ok", &args[0], env, expected)
-            }
-            "unwrap" if args.len() == 1 => match self.lower(&args[0], env, None)? {
-                SmtVal::Option { value, .. } => Ok(*value),
-                SmtVal::Result { ok, .. } => Ok(*ok),
-                _ => Err("`unwrap(...)` requires Option or Result in contract".to_string()),
-            },
-            "unwrap_or" if args.len() == 2 => match self.lower(&args[0], env, None)? {
-                SmtVal::Option {
-                    inner_ty: ty,
-                    is_some: tag,
-                    value: inner,
-                }
-                | SmtVal::Result {
-                    ok_ty: ty,
-                    is_ok: tag,
-                    ok: inner,
-                    ..
-                } => {
-                    let def = self.with_guard(&format!("(not {tag})"), |s| {
-                        s.lower(&args[1], env, Some(&ty))
-                    })?;
-                    SmtVal::ite(&tag, &inner, &def, self.ctx.overflow)
-                }
-                _ => Err("`unwrap_or(...)` requires Option or Result in contract".to_string()),
-            },
-            "starts_with" | "ends_with" | "contains" | "is_empty" | "is_ascii" | "len" => {
-                self.lower_str_call(name, args, env)
-            }
-            _ => Err(format!("unsupported contract function '{name}'")),
-        }
-    }
-
-    fn lower_result_ctor(
-        &mut self,
-        is_ok: bool,
-        arg: &ContractExpr,
-        env: &BTreeMap<String, SmtVal>,
-        expected: Option<&RustType>,
-    ) -> Result<SmtVal, String> {
-        let label = if is_ok { "Ok" } else { "Err" };
-        let Some(RustType::Result(o, e)) = expected else {
-            return Err(format!(
-                "cannot infer `Result` type for `{label}(...)` in contract"
-            ));
-        };
-        let expected_ok = (**o).clone();
-        let expected_err = (**e).clone();
-        let (ok, err, ok_ty, err_ty) = if is_ok {
-            let ok_val = self.lower(arg, env, Some(&expected_ok))?;
-            let actual_ok = ok_val.rust_type();
-            if !types_compatible(&actual_ok, &expected_ok, self.ctx.overflow) {
-                return Err(format!(
-                    "mismatched `Ok(...)` payload type in contract (expected {expected_ok:?}, got {actual_ok:?})"
-                ));
-            }
-            (
-                ok_val,
-                expected_err.default_smt_val(self.ctx.overflow),
-                actual_ok,
-                expected_err,
-            )
-        } else {
-            let err_val = self.lower(arg, env, Some(&expected_err))?;
-            let actual_err = err_val.rust_type();
-            if !types_compatible(&actual_err, &expected_err, self.ctx.overflow) {
-                return Err(format!(
-                    "mismatched `Err(...)` payload type in contract (expected {expected_err:?}, got {actual_err:?})"
-                ));
-            }
-            (
-                expected_ok.default_smt_val(self.ctx.overflow),
-                err_val,
-                expected_ok,
-                actual_err,
-            )
-        };
-        Ok(SmtVal::Result {
-            is_ok: if is_ok { "true" } else { "false" }.to_string(),
-            ok: Box::new(ok),
-            err: Box::new(err),
-            ok_ty,
-            err_ty,
-        })
-    }
-
-    fn lower_str_call(
-        &mut self,
-        name: &str,
-        args: &[ContractExpr],
-        env: &BTreeMap<String, SmtVal>,
-    ) -> Result<SmtVal, String> {
-        match name {
-            "starts_with" | "ends_with" | "contains" if args.len() == 2 => {
-                let target = self.lower(&args[0], env, Some(&RustType::Str))?;
-                let pat = self.lower(&args[1], env, Some(&RustType::Str))?;
-                let (RustType::Str, t_smt) = target.as_scalar()? else {
-                    return Err(format!("`{name}(s, p)` requires a string first argument"));
-                };
-                let (RustType::Str, p_smt) = pat.as_scalar()? else {
-                    return Err(format!("`{name}(s, p)` requires a string second argument"));
-                };
-                let expr = match name {
-                    "starts_with" => format!("(str.prefixof {p_smt} {t_smt})"),
-                    "ends_with" => format!("(str.suffixof {p_smt} {t_smt})"),
-                    _ => format!("(str.contains {t_smt} {p_smt})"),
-                };
-                Ok(SmtVal::Scalar {
-                    ty: RustType::Bool,
-                    expr,
-                })
-            }
-            "is_empty" | "is_ascii" if args.len() == 1 => {
-                let target = self.lower(&args[0], env, Some(&RustType::Str))?;
-                let (RustType::Str, t_smt) = target.as_scalar()? else {
-                    return Err(format!("`{name}(s)` requires a string argument"));
-                };
-                let expr = if name == "is_empty" {
-                    format!("(= {t_smt} \"\")")
-                } else {
-                    smt_is_ascii_expr(t_smt)
-                };
-                Ok(SmtVal::Scalar {
-                    ty: RustType::Bool,
-                    expr,
-                })
-            }
-            "len" if args.len() == 1 => {
-                if is_bv_mode(self.ctx.overflow) {
-                    return Err(
-                        "`len(str)` is not supported in bit-vector overflow mode (fail-closed)"
-                            .to_string(),
-                    );
-                }
-                let target = self.lower(&args[0], env, Some(&RustType::Str))?;
-                let (RustType::Str, t_smt) = target.as_scalar()? else {
-                    return Err("`len(s)` requires a string argument".to_string());
-                };
-                push_obligation(
-                    self.obligations,
-                    &self.guard,
-                    "contract len(str) UTF-8 byte-length soundness (requires is_ascii)",
-                    smt_is_ascii_expr(t_smt),
-                );
-                Ok(SmtVal::Scalar {
-                    ty: RustType::Int(IntKind {
-                        signed: false,
-                        bits: self.ctx.ptr_bits,
-                    }),
-                    expr: format!("(str.len {t_smt})"),
-                })
-            }
-            _ => Err(format!(
-                "wrong arity ({}) for string contract predicate '{name}'",
-                args.len()
-            )),
-        }
     }
 
     fn lower_binop(

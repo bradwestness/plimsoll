@@ -7,8 +7,10 @@ use syn::{Block, Expr, ExprIf, Pat, Stmt};
 use crate::analyzer::ParsedModule;
 use crate::analyzer::exports::type_to_compact_string;
 use crate::smt::expr::ContractExpr;
-use crate::smt::types::{RustType, SmtVal, infer_int_kind};
-use crate::smt::{calls, contract_lower, pattern, rust_ops};
+use crate::smt::payload::{VariantPayloadType, construct_payload_variant, resolve_payload_variant};
+use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
+use crate::smt::value::validate_int_literal;
+use crate::smt::{calls, contract_lower, pattern, rust_ops, slices, structs};
 use crate::spec::{OverflowMode, PanicMode, PointerWidth};
 
 /// Lowering context carrying active bindings, path condition, and collected obligations.
@@ -29,6 +31,8 @@ pub struct LowerCtx<'a> {
     pub old_env: BTreeMap<String, SmtVal>,
     /// Expected return type of the current function.
     pub ret_type: RustType,
+    /// Enclosing `impl Type` name when lowering an inherent method or `From` impl.
+    pub self_type: Option<String>,
     /// Conjunction of branch conditions reaching the current point.
     pub path_cond: String,
     /// Proof obligations `(description, smt_bool_formula)`.
@@ -39,9 +43,20 @@ pub struct LowerCtx<'a> {
     pub shadow_stack: Vec<BTreeMap<String, Option<SmtVal>>>,
     /// `true` if the current branch already unconditionally exited.
     pub terminated: bool,
+    /// Current nested `From::from` lowering depth (cycle guard).
+    pub from_depth: usize,
 }
 
 impl LowerCtx<'_> {
+    /// Returns the configured [`PointerWidth`] matching `self.ptr_bits`.
+    pub fn pointer_width(&self) -> PointerWidth {
+        if self.ptr_bits == 32 {
+            PointerWidth::Bits32
+        } else {
+            PointerWidth::Bits64
+        }
+    }
+
     /// Joins the current path condition with an additional guard.
     pub fn and_path(&self, extra: &str) -> String {
         if self.path_cond == "true" {
@@ -51,9 +66,29 @@ impl LowerCtx<'_> {
         }
     }
 
-    /// Resolves an enum variant (`Enum::Variant` or unique bare `Variant`) to its discriminant `SmtVal`.
+    /// Resolves a unit enum variant or a unit variant of a payload enum (`Enum::Variant` or unique bare `Variant`).
     pub fn resolve_enum_variant(&self, name: &str) -> Option<SmtVal> {
-        if let Some((enum_name, var_name)) = name.split_once("::") {
+        let resolved = if let Some(rest) = name.strip_prefix("Self::") {
+            let st = self.self_type.as_deref()?;
+            format!("{st}::{rest}")
+        } else {
+            name.to_string()
+        };
+        if let Ok(Some((enum_name, variants, idx))) =
+            resolve_payload_variant(self.module, self.pointer_width(), &resolved)
+        {
+            if matches!(variants[idx].payload, VariantPayloadType::Unit) {
+                return Some(construct_payload_variant(
+                    &enum_name,
+                    &variants,
+                    idx,
+                    BTreeMap::new(),
+                    self.overflow,
+                ));
+            }
+            return None;
+        }
+        if let Some((enum_name, var_name)) = resolved.split_once("::") {
             let variants = self.module.enums.get(enum_name)?;
             let idx = variants.iter().position(|v| v == var_name)?;
             return Some(SmtVal::Scalar {
@@ -66,7 +101,7 @@ impl LowerCtx<'_> {
         }
         let mut found = None;
         for (enum_name, variants) in &self.module.enums {
-            if let Some(idx) = variants.iter().position(|v| v == name) {
+            if let Some(idx) = variants.iter().position(|v| v == &resolved) {
                 if found.is_some() {
                     return None;
                 }
@@ -156,10 +191,12 @@ impl LowerCtx<'_> {
                         );
                     };
                     let (name, hint) = match &local.pat {
-                        Pat::Ident(pi) => (pi.ident.to_string(), None),
-                        Pat::Type(pt) if matches!(&*pt.pat, Pat::Ident(_)) => {
-                            let Pat::Ident(pi) = &*pt.pat else {
-                                unreachable!();
+                        Pat::Wild(_) => (None, None),
+                        Pat::Ident(pi) => (Some(pi.ident.to_string()), None),
+                        Pat::Type(pt) if matches!(&*pt.pat, Pat::Ident(_) | Pat::Wild(_)) => {
+                            let binding = match &*pt.pat {
+                                Pat::Ident(pi) => Some(pi.ident.to_string()),
+                                _ => None,
                             };
                             let ptr_width = if self.ptr_bits == 32 {
                                 PointerWidth::Bits32
@@ -172,7 +209,7 @@ impl LowerCtx<'_> {
                                 ptr_width,
                             )
                             .ok();
-                            (pi.ident.to_string(), parsed)
+                            (binding, parsed)
                         }
                         _ => {
                             return Err(
@@ -181,7 +218,9 @@ impl LowerCtx<'_> {
                         }
                     };
                     let val = self.lower_rust_expr(&init.expr, hint.as_ref())?;
-                    self.bind_local(name, val);
+                    if let Some(binding) = name {
+                        self.bind_local(binding, val);
+                    }
                 }
                 Stmt::Expr(expr, semi) => {
                     let hint = if is_last && semi.is_none() {
@@ -252,6 +291,10 @@ impl LowerCtx<'_> {
             Expr::Match(m) => pattern::lower_match(self, m, expected),
             Expr::Call(call) => calls::lower_call(self, call, expected),
             Expr::MethodCall(mc) => calls::lower_method_call(self, mc, expected),
+            Expr::Struct(es) => structs::lower_struct_expr(self, es, expected),
+            Expr::Try(t) => structs::lower_try_expr(self, t),
+            Expr::Array(arr) => slices::lower_bytes_array_expr(self, &arr.elems),
+            Expr::Index(idx) => slices::lower_bytes_index(self, &idx.expr, &idx.index),
             Expr::Field(f) => {
                 let base = self.lower_rust_expr(&f.base, None)?;
                 let fname = match &f.member {
@@ -277,7 +320,7 @@ impl LowerCtx<'_> {
                 self.terminated = true;
                 Ok(val)
             }
-            Expr::Assign(assign) => calls::lower_assign(self, assign),
+            Expr::Assign(assign) => structs::lower_assign(self, assign),
             Expr::Macro(m) => {
                 calls::lower_macro(self, &m.mac)?;
                 Ok(expected.map_or(SmtVal::Unit, |t| t.default_smt_val(self.overflow)))
@@ -318,6 +361,9 @@ impl LowerCtx<'_> {
         }
         if let Some(&cval) = self.constants.get(&joined) {
             let kind = infer_int_kind("", expected);
+            if expected.is_some() || is_bv_mode(self.overflow) {
+                validate_int_literal(kind, cval)?;
+            }
             return Ok(SmtVal::Scalar {
                 ty: RustType::Int(kind),
                 expr: kind.smt_literal(cval, self.overflow),
@@ -342,6 +388,7 @@ impl LowerCtx<'_> {
 
         let saved_path = self.path_cond.clone();
         let saved_env = self.env.clone();
+        let early_start = self.early_returns.len();
 
         self.path_cond = self.and_path(&cond_smt);
         self.terminated = false;
@@ -361,7 +408,7 @@ impl LowerCtx<'_> {
             (SmtVal::Unit, false, saved_env)
         };
 
-        self.path_cond = if then_term && !else_term {
+        let mut post_path = if then_term && !else_term {
             if saved_path == "true" {
                 format!("(not {cond_smt})")
             } else {
@@ -376,6 +423,14 @@ impl LowerCtx<'_> {
         } else {
             saved_path
         };
+        for (early_guard, _, _) in &self.early_returns[early_start..] {
+            post_path = if post_path == "true" {
+                format!("(not {early_guard})")
+            } else {
+                format!("(and {post_path} (not {early_guard}))")
+            };
+        }
+        self.path_cond = post_path;
         self.terminated = then_term && else_term;
 
         let mut merged_env = BTreeMap::new();

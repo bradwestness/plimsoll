@@ -1,10 +1,13 @@
-//! `syn::Pat` and `syn::ExprMatch` lowering into SMT-LIB2 predicates.
+//! `syn::ExprMatch` lowering into SMT-LIB2 predicates while preserving `&mut` post-state
+//! environments, per-arm termination flags, and early-return path narrowing.
 
 use std::collections::BTreeMap;
 
-use syn::{Expr, ExprMatch, Pat};
+use syn::{Expr, ExprMatch, PatRange, RangeLimits};
 
 use crate::smt::lower::LowerCtx;
+use crate::smt::ops::emit_int_cmp;
+use crate::smt::pat_match::match_pat;
 use crate::smt::types::RustType;
 use crate::smt::value::SmtVal;
 use crate::spec::OverflowMode;
@@ -17,7 +20,7 @@ struct ArmOutcome {
 }
 
 /// Lowers a Rust `match` expression into nested SMT-LIB2 `ite` expressions while preserving
-/// `&mut` post-state environments and per-arm termination flags.
+/// `&mut` post-state environments, per-arm termination flags, and early-return narrowing.
 pub fn lower_match(
     ctx: &mut LowerCtx<'_>,
     m: &ExprMatch,
@@ -35,6 +38,7 @@ pub fn lower_match(
 
     let saved_path = ctx.path_cond.clone();
     let saved_env = ctx.env.clone();
+    let early_start = ctx.early_returns.len();
     let mut not_prev = "true".to_string();
     let mut outcomes: Vec<ArmOutcome> = Vec::with_capacity(m.arms.len());
 
@@ -51,7 +55,7 @@ pub fn lower_match(
             if let Some((_, guard_expr)) = &arm.guard {
                 let gval = ctx.lower_rust_expr(guard_expr, Some(&RustType::Bool))?;
                 let (_, gsmt) = gval.as_scalar()?;
-                pat_cond = format!("(and {pat_cond} {gsmt})");
+                pat_cond = conjoin(&pat_cond, gsmt);
             }
             let arm_cond = conjoin(&not_prev, &pat_cond);
             ctx.path_cond = conjoin(&saved_path, &arm_cond);
@@ -92,6 +96,9 @@ pub fn lower_match(
             live_arms.push(outcome);
         }
     }
+    for (early_guard, _, _) in &ctx.early_returns[early_start..] {
+        post_path = conjoin(&post_path, &format!("(not {early_guard})"));
+    }
 
     ctx.path_cond = post_path;
     if live_arms.is_empty() {
@@ -104,16 +111,6 @@ pub fn lower_match(
     let (merged_val, merged_env) = merge_live_arms(live_arms, ctx.overflow)?;
     ctx.env = merged_env;
     Ok(merged_val)
-}
-
-fn conjoin(a: &str, b: &str) -> String {
-    if a == "true" {
-        b.to_string()
-    } else if b == "true" {
-        a.to_string()
-    } else {
-        format!("(and {a} {b})")
-    }
 }
 
 fn merge_live_arms(
@@ -141,141 +138,60 @@ fn merge_live_arms(
     Ok((acc_val, acc_env))
 }
 
-fn match_pat(
-    ctx: &mut LowerCtx<'_>,
-    pat: &Pat,
-    scrutinees: &[SmtVal],
-) -> Result<Option<String>, String> {
-    if matches!(pat, Pat::Wild(_)) {
-        return Ok(Some("true".to_string()));
+pub(crate) fn conjoin(a: &str, b: &str) -> String {
+    if a == "true" {
+        b.to_string()
+    } else if b == "true" {
+        a.to_string()
+    } else {
+        format!("(and {a} {b})")
     }
-    if let Pat::Or(or_pat) = pat {
-        let mut alts = Vec::new();
-        for case in &or_pat.cases {
-            let Some(c) = match_pat(ctx, case, scrutinees)? else {
-                return Ok(None);
-            };
-            alts.push(c);
-        }
-        return Ok(Some(format!("(or {})", alts.join(" "))));
-    }
-    if let Pat::Tuple(pt) = pat {
-        if pt.elems.len() != scrutinees.len() {
-            return Ok(None);
-        }
-        let mut conds = Vec::new();
-        for (sub_pat, scrut) in pt.elems.iter().zip(scrutinees.iter()) {
-            let Some(c) = match_single_pat(ctx, sub_pat, scrut)? else {
-                return Ok(None);
-            };
-            if c != "true" {
-                conds.push(c);
-            }
-        }
-        return Ok(Some(if conds.is_empty() {
-            "true".to_string()
-        } else {
-            format!("(and {})", conds.join(" "))
-        }));
-    }
-    if scrutinees.len() == 1 {
-        return match_single_pat(ctx, pat, &scrutinees[0]);
-    }
-    Ok(None)
 }
 
-fn match_single_pat(
+pub(crate) fn join_and(mut conds: Vec<String>) -> String {
+    match conds.len() {
+        0 => "true".to_string(),
+        1 => conds.remove(0),
+        _ => format!("(and {})", conds.join(" ")),
+    }
+}
+
+pub(crate) fn join_syn_path(path: &syn::Path) -> String {
+    path.segments
+        .iter()
+        .map(|s| s.ident.to_string())
+        .collect::<Vec<_>>()
+        .join("::")
+}
+
+pub(crate) fn match_range_pat(
     ctx: &mut LowerCtx<'_>,
-    pat: &Pat,
+    pr: &PatRange,
     scrut: &SmtVal,
 ) -> Result<Option<String>, String> {
-    match pat {
-        Pat::Wild(_) => Ok(Some("true".to_string())),
-        Pat::Or(or_pat) => {
-            let mut alts = Vec::new();
-            for case in &or_pat.cases {
-                let Some(c) = match_single_pat(ctx, case, scrut)? else {
-                    return Ok(None);
-                };
-                alts.push(c);
-            }
-            Ok(Some(format!("(or {})", alts.join(" "))))
-        }
-        Pat::Ident(pi) => {
-            let name = pi.ident.to_string();
-            if name == "None"
-                && let SmtVal::Option { is_some, .. } = scrut
-            {
-                return Ok(Some(format!("(not {is_some})")));
-            }
-            if let Some(ev) = ctx.resolve_enum_variant(&name) {
-                return Ok(Some(SmtVal::eq_smt(scrut, &ev, ctx.overflow)?));
-            }
-            ctx.bind_local(name, scrut.clone());
-            Ok(Some("true".to_string()))
-        }
-        Pat::Path(pp) => {
-            let joined = pp
-                .path
-                .segments
-                .iter()
-                .map(|s| s.ident.to_string())
-                .collect::<Vec<_>>()
-                .join("::");
-            if joined == "None"
-                && let SmtVal::Option { is_some, .. } = scrut
-            {
-                return Ok(Some(format!("(not {is_some})")));
-            }
-            if let Some(ev) = ctx.resolve_enum_variant(&joined) {
-                return Ok(Some(SmtVal::eq_smt(scrut, &ev, ctx.overflow)?));
-            }
-            Ok(None)
-        }
-        Pat::TupleStruct(ts) => {
-            let name = ts
-                .path
-                .segments
-                .last()
-                .map(|s| s.ident.to_string())
-                .unwrap_or_default();
-            if name == "Some"
-                && ts.elems.len() == 1
-                && let SmtVal::Option { is_some, value, .. } = scrut
-            {
-                let Some(inner_c) = match_single_pat(ctx, &ts.elems[0], value)? else {
-                    return Ok(None);
-                };
-                return Ok(Some(format!("(and {is_some} {inner_c})")));
-            }
-            if name == "Ok"
-                && ts.elems.len() == 1
-                && let SmtVal::Result { is_ok, ok, .. } = scrut
-            {
-                let Some(inner_c) = match_single_pat(ctx, &ts.elems[0], ok)? else {
-                    return Ok(None);
-                };
-                return Ok(Some(format!("(and {is_ok} {inner_c})")));
-            }
-            if name == "Err"
-                && ts.elems.len() == 1
-                && let SmtVal::Result { is_ok, err, .. } = scrut
-            {
-                let Some(inner_c) = match_single_pat(ctx, &ts.elems[0], err)? else {
-                    return Ok(None);
-                };
-                return Ok(Some(format!("(and (not {is_ok}) {inner_c})")));
-            }
-            Ok(None)
-        }
-        Pat::Lit(lit) => {
-            let hint = match scrut {
-                SmtVal::Scalar { ty, .. } => Some(ty.clone()),
-                _ => None,
-            };
-            let lval = crate::smt::calls::lower_lit(ctx, lit, hint.as_ref())?;
-            Ok(Some(SmtVal::eq_smt(scrut, &lval, ctx.overflow)?))
-        }
-        _ => Ok(None),
+    let (RustType::Int(kind), s_smt) = scrut.as_scalar()? else {
+        return Ok(None);
+    };
+    let kind = *kind;
+    let s_smt = s_smt.to_string();
+    let mut conds = Vec::new();
+    if let Some(start) = &pr.start {
+        let lo = ctx.lower_rust_expr(start, Some(&RustType::Int(kind)))?;
+        let (_, lo_smt) = lo.as_scalar()?;
+        let cmp = emit_int_cmp(">=", kind, &s_smt, lo_smt, ctx.overflow)?;
+        let (_, c) = cmp.as_scalar()?;
+        conds.push(c.to_string());
     }
+    if let Some(end) = &pr.end {
+        let hi = ctx.lower_rust_expr(end, Some(&RustType::Int(kind)))?;
+        let (_, hi_smt) = hi.as_scalar()?;
+        let op = match pr.limits {
+            RangeLimits::Closed(_) => "<=",
+            RangeLimits::HalfOpen(_) => "<",
+        };
+        let cmp = emit_int_cmp(op, kind, &s_smt, hi_smt, ctx.overflow)?;
+        let (_, c) = cmp.as_scalar()?;
+        conds.push(c.to_string());
+    }
+    Ok(Some(join_and(conds)))
 }

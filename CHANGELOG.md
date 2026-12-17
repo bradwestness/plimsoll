@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Richer `syn` → SMT-LIB2 Lowering (Payload `enum`s, `?` + `From::from`, Struct Updates & `&[u8]` Slices):**
+  - Full multi-arm `match` destructuring on arbitrary algebraic payload `enum`s (unit, tuple, and struct variants, nested patterns, `..` rest patterns, range patterns `a..=b`, `|` or-patterns with merged bindings, plus payload enum constructors and `is Variant` / `tag(e)` in contracts) with fail-closed cycle detection for recursive types (`smt/payload.rs`, `smt/pat_match.rs`).
+  - `?` early-return lowering on `Option<T>` and `Result<T, E>` with verified in-module `impl From<Src> for Dst` error conversion (plus explicit `From::from` / `T::from` / `.into()`), propagating all safety obligations and `&mut` invariant checks along early-return paths (`smt/structs.rs`).
+  - Struct literal construction, `..base` functional struct field updates (including `Self { ..., ..*self }`), tuple struct construction, and nested struct field assignments (`self.inner.field = v` / `+=`).
+  - Native Z3 `(Seq (_ BitVec 8))` lowering for `&[u8]` / `Vec<u8>` byte slices supporting `starts_with`, `ends_with`, `contains`, `len`, `is_empty`, `as_slice`, `b"..."` / `b'x'` / `&[...]` literals, `buf[i]` indexing with `Panic: forbid` bounds proofs, and contract `load_u8(buf, i)` (dogfooded in `examples/mini-redis/crates/mini-redis-core/src/frame.rs.v.md`).
+  - Hardened export & SMT soundness: parameter-name parity in `check_signature_parity`, constant & scrutinee-scoped enum pattern resolution, short-circuit `&&`/`||` termination/`&mut` merging, RHS-before-LHS assignment evaluation order, `bv32`/`bv64` byte-slice & `tag()` widths, and fail-closed integer/`u8` literal bounds validation.
 - **VerifiedMark Core v0.1 Clock Control, Stateful `#### Simulate` Pre-State & Strict Bounds:**
   - Added Z3-proved `is_valid_simulate_bounds` to self-verified `crates/plimsoll-core/src/limits.rs.v.md` ↔ `limits.rs`, supporting singular `1 seed` / `N seeds`, signed 64-bit seed-range overflow rejection, optional `- Given` pre-state bullets in `SpecSimulate`, and strict rejection of empty `#### Simulate` blocks, `seed =` inside `Simulate`, and unsupported `- Fault` directives.
   - Extended `plimsoll::sim::SimHost` with `advance_millis`, `advance_duration` (`ms`/`s`/`m`/`h`), `stub_http_timeout`, `stdout_contains`, `fs_exists`, and `db_exists`, and added VerifiedMark conformance tests (`crates/plimsoll-core/tests/verifiedmark_conformance.rs`).

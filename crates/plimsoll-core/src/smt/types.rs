@@ -1,8 +1,12 @@
 //! Rust host type model and SMT-LIB2 sort/bounds helpers (`verifiedmark-rust/0.1` §2).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::analyzer::ParsedModule;
+use crate::smt::payload::{
+    PayloadVariant, declare_payload_enum, default_payload_enum, parse_enum_type,
+};
+use crate::smt::slices::EMPTY_BYTES_SMT;
 pub use crate::smt::value::SmtVal;
 use crate::spec::{OverflowMode, PointerWidth};
 
@@ -162,6 +166,8 @@ pub enum RustType {
     Bool,
     /// UTF-8 string slice or owned string (`&str`, `String`, `str`).
     Str,
+    /// Byte slice or byte buffer (`&[u8]`, `Vec<u8>`, `bytes`).
+    Bytes,
     /// Fixed-width signed/unsigned integer (`i8..i128`, `u8..u128`, `isize`, `usize`).
     Int(IntKind),
     /// `Option<T>`
@@ -174,6 +180,13 @@ pub enum RustType {
         name: String,
         /// Ordered variant identifiers.
         variants: Vec<String>,
+    },
+    /// Algebraic payload `enum` with scalarized discriminant and per-variant payloads.
+    PayloadEnum {
+        /// Enum type name.
+        name: String,
+        /// Ordered variant definitions.
+        variants: Vec<PayloadVariant>,
     },
     /// Struct with scalarized fields.
     Struct {
@@ -193,8 +206,17 @@ impl RustType {
         module: &ParsedModule,
         ptr_width: PointerWidth,
     ) -> Result<Self, String> {
+        let mut visited = BTreeSet::new();
+        Self::parse_with_visited(raw, module, ptr_width, &mut visited)
+    }
+
+    pub(crate) fn parse_with_visited(
+        raw: &str,
+        module: &ParsedModule,
+        ptr_width: PointerWidth,
+        visited: &mut BTreeSet<String>,
+    ) -> Result<Self, String> {
         let trimmed = raw.trim();
-        // Strip leading `&mut ` or `&` for borrowed value parameters (handled separately for mutability).
         let stripped = trimmed
             .strip_prefix("&mut ")
             .or_else(|| trimmed.strip_prefix('&'))
@@ -213,8 +235,9 @@ impl RustType {
             .strip_prefix("Option<")
             .and_then(|s| s.strip_suffix('>'))
         {
-            let inner_ty = Self::parse(inner, module, ptr_width)?;
-            return Ok(Self::Option(Box::new(inner_ty)));
+            return Ok(Self::Option(Box::new(Self::parse_with_visited(
+                inner, module, ptr_width, visited,
+            )?)));
         }
         if let Some(inner) = compact
             .strip_prefix("Result<")
@@ -224,9 +247,12 @@ impl RustType {
             if parts.len() != 2 {
                 return Err(format!("malformed Result type '{raw}'"));
             }
-            let ok_ty = Self::parse(&parts[0], module, ptr_width)?;
-            let err_ty = Self::parse(&parts[1], module, ptr_width)?;
+            let ok_ty = Self::parse_with_visited(&parts[0], module, ptr_width, visited)?;
+            let err_ty = Self::parse_with_visited(&parts[1], module, ptr_width, visited)?;
             return Ok(Self::Result(Box::new(ok_ty), Box::new(err_ty)));
+        }
+        if let Some(infos) = module.enum_defs.get(&compact) {
+            return parse_enum_type(&compact, infos, module, ptr_width, visited);
         }
         if let Some(variants) = module.enums.get(&compact) {
             return Ok(Self::Enum {
@@ -235,10 +261,19 @@ impl RustType {
             });
         }
         if let Some(raw_fields) = module.structs.get(&compact) {
+            if !visited.insert(compact.clone()) {
+                return Err(format!(
+                    "recursive struct type '{compact}' is not supported in SMT lowering (fail-closed)"
+                ));
+            }
             let mut fields = Vec::with_capacity(raw_fields.len());
             for (fname, fty) in raw_fields {
-                fields.push((fname.clone(), Self::parse(fty, module, ptr_width)?));
+                fields.push((
+                    fname.clone(),
+                    Self::parse_with_visited(fty, module, ptr_width, visited)?,
+                ));
             }
+            visited.remove(&compact);
             return Ok(Self::Struct {
                 name: compact,
                 fields,
@@ -271,6 +306,13 @@ impl RustType {
                     expr: prefix.to_string(),
                 }
             }
+            Self::Bytes => {
+                decls.push(format!("(declare-const {prefix} (Seq (_ BitVec 8)))"));
+                SmtVal::Scalar {
+                    ty: self.clone(),
+                    expr: prefix.to_string(),
+                }
+            }
             Self::Int(kind) => {
                 let sort = kind.smt_sort(overflow);
                 decls.push(format!("(declare-const {prefix} {sort})"));
@@ -290,6 +332,9 @@ impl RustType {
                     ty: self.clone(),
                     expr: prefix.to_string(),
                 }
+            }
+            Self::PayloadEnum { name, variants } => {
+                declare_payload_enum(name, variants, prefix, overflow, decls, assumptions)
             }
             Self::Option(inner) => {
                 let is_some = format!("{prefix}__is_some");
@@ -352,6 +397,10 @@ impl RustType {
                 ty: Self::Str,
                 expr: "\"\"".to_string(),
             },
+            Self::Bytes => SmtVal::Scalar {
+                ty: Self::Bytes,
+                expr: EMPTY_BYTES_SMT.to_string(),
+            },
             Self::Int(kind) => SmtVal::Scalar {
                 ty: Self::Int(*kind),
                 expr: kind.smt_literal(0, overflow),
@@ -360,6 +409,7 @@ impl RustType {
                 ty: self.clone(),
                 expr: "0".to_string(),
             },
+            Self::PayloadEnum { name, variants } => default_payload_enum(name, variants, overflow),
             Self::Option(inner) => SmtVal::Option {
                 inner_ty: (**inner).clone(),
                 is_some: "false".to_string(),
@@ -387,59 +437,28 @@ impl RustType {
     }
 }
 
+const fn int_ty(signed: bool, bits: u32) -> RustType {
+    RustType::Int(IntKind { signed, bits })
+}
+
 fn parse_primitive_type(compact: &str, ptr_bits: u32) -> Option<RustType> {
     match compact {
         "bool" => Some(RustType::Bool),
         "str" | "String" | "string" | "text" => Some(RustType::Str),
+        "[u8]" | "Vec<u8>" | "bytes" => Some(RustType::Bytes),
         "()" | "unit" => Some(RustType::Unit),
-        "i8" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: 8,
-        })),
-        "i16" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: 16,
-        })),
-        "i32" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: 32,
-        })),
-        "i64" | "int" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: 64,
-        })),
-        "i128" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: 128,
-        })),
-        "isize" => Some(RustType::Int(IntKind {
-            signed: true,
-            bits: ptr_bits,
-        })),
-        "u8" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: 8,
-        })),
-        "u16" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: 16,
-        })),
-        "u32" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: 32,
-        })),
-        "u64" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: 64,
-        })),
-        "u128" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: 128,
-        })),
-        "usize" => Some(RustType::Int(IntKind {
-            signed: false,
-            bits: ptr_bits,
-        })),
+        "i8" => Some(int_ty(true, 8)),
+        "i16" => Some(int_ty(true, 16)),
+        "i32" => Some(int_ty(true, 32)),
+        "i64" | "int" => Some(int_ty(true, 64)),
+        "i128" => Some(int_ty(true, 128)),
+        "isize" => Some(int_ty(true, ptr_bits)),
+        "u8" => Some(int_ty(false, 8)),
+        "u16" => Some(int_ty(false, 16)),
+        "u32" => Some(int_ty(false, 32)),
+        "u64" => Some(int_ty(false, 64)),
+        "u128" => Some(int_ty(false, 128)),
+        "usize" => Some(int_ty(false, ptr_bits)),
         _ => None,
     }
 }

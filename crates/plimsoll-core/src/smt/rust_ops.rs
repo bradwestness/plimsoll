@@ -4,10 +4,12 @@ use std::collections::BTreeMap;
 
 use syn::{BinOp as SynBinOp, Expr, Lit, UnOp};
 
-use crate::smt::calls;
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::{emit_int_binop, emit_int_cmp, push_obligation};
-use crate::smt::types::{RustType, SmtVal, is_bv_mode};
+use crate::smt::pattern::conjoin;
+use crate::smt::structs;
+use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
+use crate::smt::value::validate_int_literal;
 use crate::spec::OverflowMode;
 
 /// Lowers a Rust unary operator expression (`!`, `-`).
@@ -16,6 +18,14 @@ pub(crate) fn lower_unary(
     u: &syn::ExprUnary,
     expected: Option<&RustType>,
 ) -> Result<SmtVal, String> {
+    if matches!(u.op, UnOp::Deref(_)) {
+        return ctx.lower_rust_expr(&u.expr, expected);
+    }
+    if matches!(u.op, UnOp::Neg(_))
+        && let Some(neg_lit) = try_lower_negated_int_lit(ctx, &u.expr, expected)?
+    {
+        return Ok(neg_lit);
+    }
     let inner = ctx.lower_rust_expr(&u.expr, expected)?;
     let (ty, smt) = inner.as_scalar()?;
     match u.op {
@@ -59,6 +69,20 @@ pub(crate) fn lower_unary(
     }
 }
 
+fn compound_assign_op(op: &SynBinOp) -> Option<&'static str> {
+    match op {
+        SynBinOp::AddAssign(_) => Some("+"),
+        SynBinOp::SubAssign(_) => Some("-"),
+        SynBinOp::MulAssign(_) => Some("*"),
+        SynBinOp::DivAssign(_) => Some("/"),
+        SynBinOp::RemAssign(_) => Some("%"),
+        SynBinOp::BitAndAssign(_) => Some("&"),
+        SynBinOp::BitOrAssign(_) => Some("|"),
+        SynBinOp::BitXorAssign(_) => Some("^"),
+        _ => None,
+    }
+}
+
 /// Lowers a Rust binary operator expression with short-circuit path narrowing, bidirectional
 /// type inference for unsuffixed literals/constants, and strict operand `IntKind` matching.
 pub(crate) fn lower_binary(
@@ -66,13 +90,8 @@ pub(crate) fn lower_binary(
     b: &syn::ExprBinary,
     expected: Option<&RustType>,
 ) -> Result<SmtVal, String> {
-    if let Some(op) = match b.op {
-        SynBinOp::AddAssign(_) => Some("+"),
-        SynBinOp::SubAssign(_) => Some("-"),
-        SynBinOp::MulAssign(_) => Some("*"),
-        _ => None,
-    } {
-        return calls::lower_compound_assign(ctx, op, &b.left, &b.right);
+    if let Some(op) = compound_assign_op(&b.op) {
+        return structs::lower_compound_assign(ctx, op, &b.left, &b.right);
     }
     if matches!(b.op, SynBinOp::And(_) | SynBinOp::Or(_)) {
         return lower_logical_binary(ctx, b);
@@ -168,24 +187,108 @@ pub(crate) fn lower_binary(
     }
 }
 
+fn try_lower_negated_int_lit(
+    ctx: &LowerCtx<'_>,
+    expr: &Expr,
+    expected: Option<&RustType>,
+) -> Result<Option<SmtVal>, String> {
+    let mut cur = expr;
+    loop {
+        match cur {
+            Expr::Paren(p) => cur = &p.expr,
+            Expr::Group(g) => cur = &g.expr,
+            _ => break,
+        }
+    }
+    let Expr::Lit(syn::ExprLit {
+        lit: Lit::Int(i), ..
+    }) = cur
+    else {
+        return Ok(None);
+    };
+    let val: i128 = format!("-{}", i.base10_digits())
+        .parse()
+        .map_err(|e| format!("invalid negated integer literal: {e}"))?;
+    let kind = infer_int_kind(i.suffix(), expected);
+    if !kind.signed {
+        return Err("unary `-` requires signed integer".to_string());
+    }
+    if !i.suffix().is_empty() || expected.is_some() || is_bv_mode(ctx.overflow) {
+        validate_int_literal(kind, val)?;
+    }
+    Ok(Some(SmtVal::Scalar {
+        ty: RustType::Int(kind),
+        expr: kind.smt_literal(val, ctx.overflow),
+    }))
+}
+
 fn lower_logical_binary(ctx: &mut LowerCtx<'_>, b: &syn::ExprBinary) -> Result<SmtVal, String> {
+    let is_and = matches!(b.op, SynBinOp::And(_));
     let lhs = ctx.lower_rust_expr(&b.left, Some(&RustType::Bool))?;
-    let (_, l_smt) = lhs.as_scalar()?;
+    if ctx.terminated {
+        return Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: "false".to_string(),
+        });
+    }
+    let (RustType::Bool, l_smt) = lhs.as_scalar()? else {
+        return Err("logical operator requires `bool` operands".to_string());
+    };
     let l_smt = l_smt.to_string();
-    let saved = ctx.path_cond.clone();
-    ctx.path_cond = if matches!(b.op, SynBinOp::And(_)) {
-        ctx.and_path(&l_smt)
+    let rhs_cond = if is_and {
+        l_smt.clone()
     } else {
-        ctx.and_path(&format!("(not {l_smt})"))
+        format!("(not {l_smt})")
     };
+
+    let saved_path = ctx.path_cond.clone();
+    let saved_env = ctx.env.clone();
+    let rhs_entry_path = ctx.and_path(&rhs_cond);
+    ctx.path_cond.clone_from(&rhs_entry_path);
+    ctx.terminated = false;
+
     let rhs = ctx.lower_rust_expr(&b.right, Some(&RustType::Bool))?;
-    ctx.path_cond = saved;
-    let (_, r_smt) = rhs.as_scalar()?;
-    let op = if matches!(b.op, SynBinOp::And(_)) {
-        "and"
-    } else {
-        "or"
+    let rhs_term = ctx.terminated;
+    let rhs_post_path = ctx.path_cond.clone();
+    let rhs_env = ctx.env.clone();
+
+    ctx.terminated = false;
+    if rhs_term {
+        ctx.env = saved_env;
+        ctx.path_cond = conjoin(&saved_path, &format!("(not {rhs_cond})"));
+        return Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: if is_and { "false" } else { "true" }.to_string(),
+        });
+    }
+
+    let (RustType::Bool, r_smt) = rhs.as_scalar()? else {
+        return Err("logical operator requires `bool` operands".to_string());
     };
+    let r_smt = r_smt.to_string();
+
+    ctx.path_cond = if rhs_post_path == rhs_entry_path {
+        saved_path
+    } else {
+        conjoin(&saved_path, &format!("(=> {rhs_cond} {rhs_post_path})"))
+    };
+
+    let mut merged_env = BTreeMap::new();
+    for (k, sv) in &saved_env {
+        if let Some(rv) = rhs_env.get(k) {
+            let merged = if rv == sv {
+                sv.clone()
+            } else {
+                SmtVal::ite(&rhs_cond, rv, sv, ctx.overflow)?
+            };
+            merged_env.insert(k.clone(), merged);
+        } else {
+            merged_env.insert(k.clone(), sv.clone());
+        }
+    }
+    ctx.env = merged_env;
+
+    let op = if is_and { "and" } else { "or" };
     Ok(SmtVal::Scalar {
         ty: RustType::Bool,
         expr: format!("({op} {l_smt} {r_smt})"),

@@ -293,11 +293,13 @@ pub fn verify_state_machine(
         old_env: env.clone(),
         env,
         ret_type: ret_ty.clone(),
+        self_type: impl_fn.self_type.clone(),
         path_cond: "true".to_string(),
         obligations: Vec::new(),
         early_returns: Vec::new(),
         shadow_stack: Vec::new(),
         terminated: false,
+        from_depth: 0,
     };
 
     let (lowered_ret, _) = match ctx

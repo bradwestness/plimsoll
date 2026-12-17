@@ -11,6 +11,10 @@ pub enum ContractExpr {
     Int(i128),
     /// UTF-8 string literal (`"..."`).
     Str(String),
+    /// Concrete byte-string literal (`b"..."`).
+    Bytes(Vec<u8>),
+    /// Byte list literal (`[0x4f, 0x4b]` or `[]`).
+    ByteList(Vec<ContractExpr>),
     /// Boolean literal (`true` / `false`).
     Bool(bool),
     /// Identifier or path (`x`, `VesselState::Berthed`, `MAX_CAP`, `None`).
@@ -158,6 +162,14 @@ impl ExprParser {
         }
     }
 
+    fn bin(op: BinOp, lhs: ContractExpr, rhs: ContractExpr) -> ContractExpr {
+        ContractExpr::Binary {
+            op,
+            lhs: Box::new(lhs),
+            rhs: Box::new(rhs),
+        }
+    }
+
     fn parse_implies(&mut self) -> Result<ContractExpr, String> {
         let lhs = self.parse_or()?;
         if self.eat_kw("implies") || matches!(self.peek(), Token::FatArrow) {
@@ -165,11 +177,7 @@ impl ExprParser {
                 self.advance();
             }
             let rhs = self.parse_implies()?;
-            return Ok(ContractExpr::Binary {
-                op: BinOp::Implies,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            });
+            return Ok(Self::bin(BinOp::Implies, lhs, rhs));
         }
         Ok(lhs)
     }
@@ -181,11 +189,7 @@ impl ExprParser {
                 self.advance();
             }
             let rhs = self.parse_and()?;
-            lhs = ContractExpr::Binary {
-                op: BinOp::Or,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(BinOp::Or, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -197,11 +201,7 @@ impl ExprParser {
                 self.advance();
             }
             let rhs = self.parse_equality()?;
-            lhs = ContractExpr::Binary {
-                op: BinOp::And,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(BinOp::And, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -216,11 +216,7 @@ impl ExprParser {
         if let Some(op) = op {
             self.advance();
             let rhs = self.parse_ordering()?;
-            return Ok(ContractExpr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            });
+            return Ok(Self::bin(op, lhs, rhs));
         }
         Ok(lhs)
     }
@@ -278,18 +274,10 @@ impl ExprParser {
         let mut prev = first;
         let mut combined: Option<ContractExpr> = None;
         for (op, next) in chain {
-            let cmp = ContractExpr::Binary {
-                op,
-                lhs: Box::new(prev),
-                rhs: Box::new(next.clone()),
-            };
+            let cmp = Self::bin(op, prev, next.clone());
             combined = Some(match combined {
                 None => cmp,
-                Some(acc) => ContractExpr::Binary {
-                    op: BinOp::And,
-                    lhs: Box::new(acc),
-                    rhs: Box::new(cmp),
-                },
+                Some(acc) => Self::bin(BinOp::And, acc, cmp),
             });
             prev = next;
         }
@@ -301,11 +289,7 @@ impl ExprParser {
         while matches!(self.peek(), Token::Pipe) {
             self.advance();
             let rhs = self.parse_bitxor()?;
-            lhs = ContractExpr::Binary {
-                op: BinOp::BitOr,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(BinOp::BitOr, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -315,11 +299,7 @@ impl ExprParser {
         while matches!(self.peek(), Token::Caret) {
             self.advance();
             let rhs = self.parse_bitand()?;
-            lhs = ContractExpr::Binary {
-                op: BinOp::BitXor,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(BinOp::BitXor, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -329,11 +309,7 @@ impl ExprParser {
         while matches!(self.peek(), Token::Amp) {
             self.advance();
             let rhs = self.parse_shift()?;
-            lhs = ContractExpr::Binary {
-                op: BinOp::BitAnd,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(BinOp::BitAnd, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -347,11 +323,7 @@ impl ExprParser {
         } {
             self.advance();
             let rhs = self.parse_additive()?;
-            lhs = ContractExpr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(op, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -365,11 +337,7 @@ impl ExprParser {
         } {
             self.advance();
             let rhs = self.parse_multiplicative()?;
-            lhs = ContractExpr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(op, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -384,11 +352,7 @@ impl ExprParser {
         } {
             self.advance();
             let rhs = self.parse_unary()?;
-            lhs = ContractExpr::Binary {
-                op,
-                lhs: Box::new(lhs),
-                rhs: Box::new(rhs),
-            };
+            lhs = Self::bin(op, lhs, rhs);
         }
         Ok(lhs)
     }
@@ -452,6 +416,27 @@ impl ExprParser {
         match self.advance() {
             Token::Int(v) => Ok(ContractExpr::Int(v)),
             Token::Str(s) => Ok(ContractExpr::Str(s)),
+            Token::ByteStr(b) => Ok(ContractExpr::Bytes(b)),
+            Token::LBracket => {
+                let mut elems = Vec::new();
+                if !matches!(self.peek(), Token::RBracket) {
+                    loop {
+                        elems.push(self.parse_implies()?);
+                        if matches!(self.peek(), Token::Comma) {
+                            self.advance();
+                            if matches!(self.peek(), Token::RBracket) {
+                                break;
+                            }
+                        } else {
+                            break;
+                        }
+                    }
+                }
+                if !matches!(self.advance(), Token::RBracket) {
+                    return Err("expected ']' to close byte list literal".to_string());
+                }
+                Ok(ContractExpr::ByteList(elems))
+            }
             Token::LParen => {
                 let expr = self.parse_implies()?;
                 if !matches!(self.advance(), Token::RParen) {
