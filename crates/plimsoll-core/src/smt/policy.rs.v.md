@@ -1,6 +1,6 @@
 # plimsoll/smt/policy
 
-Self-verified Z3 resolution precedence and bounded archive extraction admission rules.
+Self-verified Z3 resolution precedence, download policy, HTTPS URL guard, safe archive path/DLL classifiers, and bounded archive extraction admission rules.
 
 ## Permissions
 - Only: `pure`
@@ -17,27 +17,43 @@ Self-verified Z3 resolution precedence and bounded archive extraction admission 
 
 ## Behavior
 
-### `decide_z3_action(has_env_override: bool, on_path: bool, in_managed_cache: bool, allow_download: bool, force_install: bool) -> Z3ResolutionAction`
+### `decide_download_policy(allow_download: bool, force_install: bool) -> DownloadPolicy`
 
-Determines how Plimsoll resolves or provisions the `z3` executable (`PLIMSOLL_Z3` > `PATH` > managed cache > pinned download), with `--force` overriding cached/system locations when downloads are permitted.
+Classifies the effective download mode from CLI flags and `PLIMSOLL_NO_DOWNLOAD`, ensuring a forced install never falls back silently when downloads are disabled.
 
-- When `force_install and allow_download`, returns `result == Z3ResolutionAction::Download`
-- When `force_install and not allow_download`, returns `result == Z3ResolutionAction::Unavailable`
-- When `not force_install and has_env_override`, returns `result == Z3ResolutionAction::UseEnv`
-- When `not force_install and not has_env_override and on_path`, returns `result == Z3ResolutionAction::UsePath`
-- When `not force_install and not has_env_override and not on_path and in_managed_cache`, returns `result == Z3ResolutionAction::UseManagedCache`
-- When `not force_install and not has_env_override and not on_path and not in_managed_cache and allow_download`, returns `result == Z3ResolutionAction::Download`
-- When `not force_install and not has_env_override and not on_path and not in_managed_cache and not allow_download`, returns `result == Z3ResolutionAction::Unavailable`
+- When `force_install and allow_download`, returns `result == DownloadPolicy::Force`
+- When `force_install and not allow_download`, returns `result == DownloadPolicy::ForceBlocked`
+- When `not force_install and allow_download`, returns `result == DownloadPolicy::Auto`
+- When `not force_install and not allow_download`, returns `result == DownloadPolicy::Offline`
 
-| has_env_override | on_path | in_managed_cache | allow_download | force_install | returns |
-| --- | --- | --- | --- | --- | --- |
-| true | true | true | true | false | Z3ResolutionAction::UseEnv |
-| false | true | true | true | false | Z3ResolutionAction::UsePath |
-| false | false | true | true | false | Z3ResolutionAction::UseManagedCache |
-| false | false | false | true | false | Z3ResolutionAction::Download |
-| false | false | false | false | false | Z3ResolutionAction::Unavailable |
-| true | true | true | true | true | Z3ResolutionAction::Download |
-| false | true | true | false | true | Z3ResolutionAction::Unavailable |
+| allow_download | force_install | returns |
+| --- | --- | --- |
+| false | false | DownloadPolicy::Offline |
+| true | false | DownloadPolicy::Auto |
+| true | true | DownloadPolicy::Force |
+| false | true | DownloadPolicy::ForceBlocked |
+
+### `decide_z3_action(has_env_override: bool, on_path: bool, in_managed_cache: bool, download_policy: DownloadPolicy) -> Z3ResolutionAction`
+
+Determines how Plimsoll resolves or provisions the `z3` executable (`PLIMSOLL_Z3` > `PATH` > managed cache > pinned download), honoring `DownloadPolicy::Force` and failing closed on `DownloadPolicy::ForceBlocked`.
+
+- When `download_policy == DownloadPolicy::Force`, returns `result == Z3ResolutionAction::Download`
+- When `download_policy == DownloadPolicy::ForceBlocked`, returns `result == Z3ResolutionAction::Unavailable`
+- When `(download_policy == DownloadPolicy::Auto or download_policy == DownloadPolicy::Offline) and has_env_override`, returns `result == Z3ResolutionAction::UseEnv`
+- When `(download_policy == DownloadPolicy::Auto or download_policy == DownloadPolicy::Offline) and not has_env_override and on_path`, returns `result == Z3ResolutionAction::UsePath`
+- When `(download_policy == DownloadPolicy::Auto or download_policy == DownloadPolicy::Offline) and not has_env_override and not on_path and in_managed_cache`, returns `result == Z3ResolutionAction::UseManagedCache`
+- When `download_policy == DownloadPolicy::Auto and not has_env_override and not on_path and not in_managed_cache`, returns `result == Z3ResolutionAction::Download`
+- When `download_policy == DownloadPolicy::Offline and not has_env_override and not on_path and not in_managed_cache`, returns `result == Z3ResolutionAction::Unavailable`
+
+| has_env_override | on_path | in_managed_cache | download_policy | returns |
+| --- | --- | --- | --- | --- |
+| true | true | true | DownloadPolicy::Auto | Z3ResolutionAction::UseEnv |
+| false | true | true | DownloadPolicy::Auto | Z3ResolutionAction::UsePath |
+| false | false | true | DownloadPolicy::Auto | Z3ResolutionAction::UseManagedCache |
+| false | false | false | DownloadPolicy::Auto | Z3ResolutionAction::Download |
+| false | false | false | DownloadPolicy::Offline | Z3ResolutionAction::Unavailable |
+| true | true | true | DownloadPolicy::Force | Z3ResolutionAction::Download |
+| false | true | true | DownloadPolicy::ForceBlocked | Z3ResolutionAction::Unavailable |
 
 ### `can_accept_archive_bytes(archive_bytes: u64, max_bytes: u64) -> bool`
 
@@ -69,3 +85,55 @@ Returns `true` if and only if extracting one more archive entry stays within ent
 | 0 | 16 | 0 | 134217729 | 134217728 | 268435456 | false |
 | 1 | 16 | 200000000 | 68435457 | 134217728 | 268435456 | false |
 | 1 | 16 | 200000000 | 68435456 | 134217728 | 268435456 | true |
+
+### `is_https_url(url: &str) -> bool`
+
+Returns `true` if and only if `url` uses the `https://` scheme.
+
+- When `starts_with(url, "https://")`, returns `result == true`
+- When `not starts_with(url, "https://")`, returns `result == false`
+
+| url | returns |
+| --- | --- |
+| "https://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3.zip" | true |
+| "http://github.com/Z3Prover/z3/releases/download/z3-5.4.1/z3.zip" | false |
+| "" | false |
+
+### `is_safe_archive_path(normalized: &str) -> bool`
+
+Returns `true` if and only if a slash-normalized ZIP entry path is non-empty, relative, non-directory, and free of traversal (`..`), drive prefixes (`:`), backslashes, and NUL bytes.
+
+- When `is_empty(normalized)`, returns `result == false`
+- When `starts_with(normalized, "/")`, returns `result == false`
+- When `ends_with(normalized, "/")`, returns `result == false`
+- When `contains(normalized, "..")`, returns `result == false`
+- When `contains(normalized, ":")`, returns `result == false`
+- When `contains(normalized, "\\")`, returns `result == false`
+- When `contains(normalized, "\0")`, returns `result == false`
+- When `not is_empty(normalized) and not starts_with(normalized, "/") and not ends_with(normalized, "/") and not contains(normalized, "..") and not contains(normalized, ":") and not contains(normalized, "\\") and not contains(normalized, "\0")`, returns `result == true`
+
+| normalized | returns |
+| --- | --- |
+| "z3-5.4.1-x64-glibc-2.39/bin/z3" | true |
+| "" | false |
+| "/bin/z3" | false |
+| "bin/z3/" | false |
+| "../bin/z3" | false |
+| "C:bin/z3" | false |
+| "bin\\z3" | false |
+
+### `is_windows_runtime_dll_lower(lower_name: &str) -> bool`
+
+Returns `true` if and only if a pre-lowercased filename is an allowlisted Windows VC++ runtime DLL (`msvcp*.dll`, `vcruntime*.dll`, or `vcomp*.dll`).
+
+- When `not ends_with(lower_name, ".dll")`, returns `result == false`
+- When `ends_with(lower_name, ".dll") and (starts_with(lower_name, "msvcp") or starts_with(lower_name, "vcruntime") or starts_with(lower_name, "vcomp"))`, returns `result == true`
+- When `not starts_with(lower_name, "msvcp") and not starts_with(lower_name, "vcruntime") and not starts_with(lower_name, "vcomp")`, returns `result == false`
+
+| lower_name | returns |
+| --- | --- |
+| "vcruntime140.dll" | true |
+| "msvcp140.dll" | true |
+| "vcomp140.dll" | true |
+| "untrusted.dll" | false |
+| "vcruntime140.exe" | false |

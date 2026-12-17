@@ -1,12 +1,44 @@
 //! Function call, method call, assignment, and macro lowering for Rust SMT verification.
 
-use syn::{Expr, ExprAssign, ExprCall, ExprMethodCall};
+use syn::{Expr, ExprAssign, ExprCall, ExprLit, ExprMethodCall, Lit};
 
+use crate::smt::int_methods::{is_int_method, lower_int_method_dispatch, lower_range_contains};
 use crate::smt::lower::LowerCtx;
-use crate::smt::ops::{emit_int_binop, emit_int_method, push_obligation};
-use crate::smt::types::RustType;
+use crate::smt::ops::{emit_int_binop, push_obligation};
+use crate::smt::types::{
+    IntKind, RustType, infer_int_kind, is_bv_mode, smt_is_ascii_expr, smt_string_literal,
+};
 use crate::smt::value::SmtVal;
 use crate::spec::PanicMode;
+
+/// Lowers a Rust literal expression (`bool`, integer, or `&str`).
+pub fn lower_lit(
+    ctx: &LowerCtx<'_>,
+    lit: &ExprLit,
+    expected: Option<&RustType>,
+) -> Result<SmtVal, String> {
+    match &lit.lit {
+        Lit::Bool(b) => Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: if b.value { "true" } else { "false" }.to_string(),
+        }),
+        Lit::Int(i) => {
+            let val: i128 = i
+                .base10_parse()
+                .map_err(|e| format!("invalid integer literal: {e}"))?;
+            let kind = infer_int_kind(i.suffix(), expected);
+            Ok(SmtVal::Scalar {
+                ty: RustType::Int(kind),
+                expr: kind.smt_literal(val, ctx.overflow),
+            })
+        }
+        Lit::Str(s) => Ok(SmtVal::Scalar {
+            ty: RustType::Str,
+            expr: smt_string_literal(&s.value())?,
+        }),
+        _ => Err("unsupported literal kind in SMT lowering (fail-closed)".to_string()),
+    }
+}
 
 /// Lowers `Some(...)`, `Ok(...)`, `Err(...)`, rejecting unverified function calls fail-closed.
 pub fn lower_call(
@@ -29,13 +61,18 @@ pub fn lower_call(
         "Some" if call.args.len() == 1 => {
             let inner_hint = match expected {
                 Some(RustType::Option(t)) => Some((**t).clone()),
-                _ => match &ctx.ret_type {
-                    RustType::Option(t) => Some((**t).clone()),
-                    _ => None,
-                },
+                _ => None,
             };
             let val = ctx.lower_rust_expr(&call.args[0], inner_hint.as_ref())?;
-            let inner_ty = inner_hint.unwrap_or_else(|| val.rust_type());
+            if let Some(ref exp_inner) = inner_hint
+                && val.rust_type() != *exp_inner
+            {
+                return Err(format!(
+                    "mismatched `Some(...)` payload type (expected {exp_inner:?}, got {:?})",
+                    val.rust_type()
+                ));
+            }
+            let inner_ty = val.rust_type();
             Ok(SmtVal::Option {
                 inner_ty,
                 is_some: "true".to_string(),
@@ -43,11 +80,18 @@ pub fn lower_call(
             })
         }
         "Ok" if call.args.len() == 1 => {
-            let (ok_ty, err_ty) = match expected.unwrap_or(&ctx.ret_type) {
-                RustType::Result(o, e) => ((**o).clone(), (**e).clone()),
-                _ => return Err("cannot infer `Result` types for `Ok(...)`".to_string()),
+            let Some(RustType::Result(o, e)) = expected else {
+                return Err("cannot infer `Result` types for `Ok(...)`".to_string());
             };
+            let ok_ty = (**o).clone();
+            let err_ty = (**e).clone();
             let ok_val = ctx.lower_rust_expr(&call.args[0], Some(&ok_ty))?;
+            if ok_val.rust_type() != ok_ty {
+                return Err(format!(
+                    "mismatched `Ok(...)` payload type (expected {ok_ty:?}, got {:?})",
+                    ok_val.rust_type()
+                ));
+            }
             Ok(SmtVal::Result {
                 is_ok: "true".to_string(),
                 ok: Box::new(ok_val),
@@ -57,11 +101,18 @@ pub fn lower_call(
             })
         }
         "Err" if call.args.len() == 1 => {
-            let (ok_ty, err_ty) = match expected.unwrap_or(&ctx.ret_type) {
-                RustType::Result(o, e) => ((**o).clone(), (**e).clone()),
-                _ => return Err("cannot infer `Result` types for `Err(...)`".to_string()),
+            let Some(RustType::Result(o, e)) = expected else {
+                return Err("cannot infer `Result` types for `Err(...)`".to_string());
             };
+            let ok_ty = (**o).clone();
+            let err_ty = (**e).clone();
             let err_val = ctx.lower_rust_expr(&call.args[0], Some(&err_ty))?;
+            if err_val.rust_type() != err_ty {
+                return Err(format!(
+                    "mismatched `Err(...)` payload type (expected {err_ty:?}, got {:?})",
+                    err_val.rust_type()
+                ));
+            }
             Ok(SmtVal::Result {
                 is_ok: "false".to_string(),
                 ok: Box::new(ok_ty.default_smt_val(ctx.overflow)),
@@ -89,12 +140,15 @@ pub fn lower_method_call(
     {
         return lower_range_contains(ctx, range, &mc.args[0]);
     }
-    let recv = ctx.lower_rust_expr(&mc.receiver, expected)?;
+    if is_int_method(&method) {
+        return lower_int_method_dispatch(ctx, &method, &mc.receiver, &mc.args, expected);
+    }
+    let recv = ctx.lower_rust_expr(&mc.receiver, None)?;
     match recv {
         SmtVal::Scalar {
-            ty: RustType::Int(kind),
+            ty: RustType::Str,
             expr: lhs,
-        } => lower_int_method_call(ctx, &method, kind, &lhs, &mc.args),
+        } => lower_str_method_call(ctx, &method, &lhs, &mc.args),
         SmtVal::Option {
             inner_ty,
             is_some,
@@ -121,7 +175,13 @@ pub fn lower_method_call(
             }
             "unwrap_or" if mc.args.len() == 1 => {
                 let def = ctx.lower_rust_expr(&mc.args[0], Some(&inner_ty))?;
-                SmtVal::ite(&is_some, &value, &def)
+                if def.rust_type() != inner_ty {
+                    return Err(format!(
+                        "mismatched default type in Option::unwrap_or() (expected {inner_ty:?}, got {:?})",
+                        def.rust_type()
+                    ));
+                }
+                SmtVal::ite(&is_some, &value, &def, ctx.overflow)
             }
             _ => Err(format!("unsupported Option method '.{method}()'")),
         },
@@ -149,7 +209,13 @@ pub fn lower_method_call(
             }
             "unwrap_or" if mc.args.len() == 1 => {
                 let def = ctx.lower_rust_expr(&mc.args[0], Some(&ok_ty))?;
-                SmtVal::ite(&is_ok, &ok, &def)
+                if def.rust_type() != ok_ty {
+                    return Err(format!(
+                        "mismatched default type in Result::unwrap_or() (expected {ok_ty:?}, got {:?})",
+                        def.rust_type()
+                    ));
+                }
+                SmtVal::ite(&is_ok, &ok, &def, ctx.overflow)
             }
             _ => Err(format!("unsupported Result method '.{method}()'")),
         },
@@ -159,6 +225,76 @@ pub fn lower_method_call(
     }
 }
 
+fn lower_str_method_call(
+    ctx: &mut LowerCtx<'_>,
+    method: &str,
+    lhs: &str,
+    args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+) -> Result<SmtVal, String> {
+    match method {
+        "is_empty" if args.is_empty() => Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: format!("(= {lhs} \"\")"),
+        }),
+        "is_ascii" if args.is_empty() => Ok(SmtVal::Scalar {
+            ty: RustType::Bool,
+            expr: smt_is_ascii_expr(lhs),
+        }),
+        "len" if args.is_empty() => {
+            if is_bv_mode(ctx.overflow) {
+                return Err(
+                    "str::len() is not supported in bit-vector overflow mode (fail-closed)"
+                        .to_string(),
+                );
+            }
+            push_obligation(
+                &mut ctx.obligations,
+                &ctx.path_cond,
+                "str::len() UTF-8 byte-length soundness (requires is_ascii)",
+                smt_is_ascii_expr(lhs),
+            );
+            Ok(SmtVal::Scalar {
+                ty: RustType::Int(IntKind {
+                    signed: false,
+                    bits: ctx.ptr_bits,
+                }),
+                expr: format!("(str.len {lhs})"),
+            })
+        }
+        "starts_with" | "ends_with" | "contains" if args.len() == 1 => {
+            let pat_smt = lower_str_pattern_arg(ctx, &args[0])?;
+            let expr = match method {
+                "starts_with" => format!("(str.prefixof {pat_smt} {lhs})"),
+                "ends_with" => format!("(str.suffixof {pat_smt} {lhs})"),
+                _ => format!("(str.contains {lhs} {pat_smt})"),
+            };
+            Ok(SmtVal::Scalar {
+                ty: RustType::Bool,
+                expr,
+            })
+        }
+        _ => Err(format!(
+            "unsupported str method '.{method}()' in SMT lowering (fail-closed)"
+        )),
+    }
+}
+
+fn lower_str_pattern_arg(ctx: &mut LowerCtx<'_>, arg: &Expr) -> Result<String, String> {
+    if let Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Char(ch),
+        ..
+    }) = arg
+    {
+        let mut buf = [0u8; 4];
+        return smt_string_literal(ch.value().encode_utf8(&mut buf));
+    }
+    let val = ctx.lower_rust_expr(arg, Some(&RustType::Str))?;
+    let (RustType::Str, smt) = val.as_scalar()? else {
+        return Err("str predicate pattern must be a `&str` or `char` literal".to_string());
+    };
+    Ok(smt.to_string())
+}
+
 fn unwrap_range_expr(expr: &Expr) -> Option<&syn::ExprRange> {
     match expr {
         Expr::Range(r) => Some(r),
@@ -166,104 +302,6 @@ fn unwrap_range_expr(expr: &Expr) -> Option<&syn::ExprRange> {
         Expr::Group(g) => unwrap_range_expr(&g.expr),
         _ => None,
     }
-}
-
-fn lower_range_contains(
-    ctx: &mut LowerCtx<'_>,
-    range: &syn::ExprRange,
-    arg: &Expr,
-) -> Result<SmtVal, String> {
-    let val = ctx.lower_rust_expr(arg, None)?;
-    let (RustType::Int(kind), v_smt) = val.as_scalar()? else {
-        return Err("Range::contains() requires an integer argument".to_string());
-    };
-    let kind = *kind;
-    let v_smt = v_smt.to_string();
-    let mut parts = Vec::new();
-    if let Some(start) = &range.start {
-        let lo_val = ctx.lower_rust_expr(start, Some(&RustType::Int(kind)))?;
-        let (_, lo) = lo_val.as_scalar()?;
-        let cmp = crate::smt::ops::emit_int_cmp(">=", kind, &v_smt, lo, ctx.overflow)?;
-        let (_, s) = cmp.as_scalar()?;
-        parts.push(s.to_string());
-    }
-    if let Some(end) = &range.end {
-        let hi_val = ctx.lower_rust_expr(end, Some(&RustType::Int(kind)))?;
-        let (_, hi) = hi_val.as_scalar()?;
-        let op = match range.limits {
-            syn::RangeLimits::Closed(_) => "<=",
-            syn::RangeLimits::HalfOpen(_) => "<",
-        };
-        let cmp = crate::smt::ops::emit_int_cmp(op, kind, &v_smt, hi, ctx.overflow)?;
-        let (_, s) = cmp.as_scalar()?;
-        parts.push(s.to_string());
-    }
-    let expr = match parts.len() {
-        0 => "true".to_string(),
-        1 => parts.remove(0),
-        _ => format!("(and {})", parts.join(" ")),
-    };
-    Ok(SmtVal::Scalar {
-        ty: RustType::Bool,
-        expr,
-    })
-}
-
-fn lower_int_method_call(
-    ctx: &mut LowerCtx<'_>,
-    method: &str,
-    kind: crate::smt::types::IntKind,
-    lhs: &str,
-    args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
-) -> Result<SmtVal, String> {
-    if method == "unsigned_abs" && args.is_empty() && kind.signed {
-        let unsigned = crate::smt::types::IntKind {
-            signed: false,
-            bits: kind.bits,
-        };
-        let expr = if crate::smt::types::is_bv_mode(ctx.overflow) {
-            let zero = kind.smt_literal(0, ctx.overflow);
-            format!("(ite (bvsge {lhs} {zero}) {lhs} (bvneg {lhs}))")
-        } else {
-            format!("(ite (>= {lhs} 0) {lhs} (- {lhs}))")
-        };
-        return Ok(SmtVal::Scalar {
-            ty: RustType::Int(unsigned),
-            expr,
-        });
-    }
-    if method == "clamp" && args.len() == 2 {
-        let lo_val = ctx.lower_rust_expr(&args[0], Some(&RustType::Int(kind)))?;
-        let hi_val = ctx.lower_rust_expr(&args[1], Some(&RustType::Int(kind)))?;
-        let (_, lo) = lo_val.as_scalar()?;
-        let (_, hi) = hi_val.as_scalar()?;
-        let lo_le_hi = crate::smt::ops::emit_int_cmp("<=", kind, lo, hi, ctx.overflow)?;
-        if ctx.panic_mode == PanicMode::Forbid {
-            let (_, check_smt) = lo_le_hi.as_scalar()?;
-            push_obligation(
-                &mut ctx.obligations,
-                &ctx.path_cond,
-                "Ord::clamp() panic-freedom (min <= max)",
-                check_smt.to_string(),
-            );
-        }
-        let lt_lo = crate::smt::ops::emit_int_cmp("<", kind, lhs, lo, ctx.overflow)?;
-        let gt_hi = crate::smt::ops::emit_int_cmp(">", kind, lhs, hi, ctx.overflow)?;
-        let (_, lt_smt) = lt_lo.as_scalar()?;
-        let (_, gt_smt) = gt_hi.as_scalar()?;
-        return Ok(SmtVal::Scalar {
-            ty: RustType::Int(kind),
-            expr: format!("(ite {lt_smt} {lo} (ite {gt_smt} {hi} {lhs}))"),
-        });
-    }
-    if args.len() == 1 {
-        let rhs_val = ctx.lower_rust_expr(&args[0], Some(&RustType::Int(kind)))?;
-        let (_, rhs) = rhs_val.as_scalar()?;
-        return emit_int_method(method, kind, lhs, rhs, ctx.overflow);
-    }
-    Err(format!(
-        "unsupported integer method '.{method}()' (fail-closed)"
-    ))
 }
 
 /// Lowers a compound struct field update (`self.count += delta`, `-=`, `*=`).
@@ -295,7 +333,14 @@ pub fn lower_compound_assign(
         let kind = *kind;
         let l_smt = l_smt.to_string();
         let rhs_val = ctx.lower_rust_expr(right, Some(&RustType::Int(kind)))?;
-        let (_, r_smt) = rhs_val.as_scalar()?;
+        let (RustType::Int(r_kind), r_smt) = rhs_val.as_scalar()? else {
+            return Err("compound assignment requires an integer right-hand side".to_string());
+        };
+        if *r_kind != kind {
+            return Err(format!(
+                "mismatched integer types in compound assignment ({kind:?} vs {r_kind:?})"
+            ));
+        }
         let updated = emit_int_binop(
             op,
             kind,

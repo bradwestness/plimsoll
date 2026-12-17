@@ -5,6 +5,8 @@
 pub enum Token {
     /// Decimal or `0x` hex integer literal.
     Int(i128),
+    /// Double-quoted UTF-8 string literal.
+    Str(String),
     /// Identifier or `::`-qualified path (`x`, `VesselState::Berthed`, `Some`).
     Ident(String),
     /// `(`
@@ -68,6 +70,12 @@ pub fn tokenize(input: &str) -> Result<Vec<Token>, String> {
         let ch = chars[i];
         if ch.is_whitespace() {
             i += 1;
+            continue;
+        }
+        if ch == '"' {
+            let (tok, next_i) = lex_string(&chars, i)?;
+            out.push(tok);
+            i = next_i;
             continue;
         }
         if ch.is_ascii_digit() {
@@ -152,4 +160,39 @@ fn lex_number(chars: &[char], start: usize) -> Result<(Token, usize), String> {
             .map_err(|_| format!("invalid integer literal '{dec}'"))?;
         Ok((Token::Int(val), i))
     }
+}
+
+fn lex_string(chars: &[char], start: usize) -> Result<(Token, usize), String> {
+    let mut i = start + 1;
+    let mut out = String::new();
+    while i < chars.len() {
+        match chars[i] {
+            '"' => return Ok((Token::Str(out), i + 1)),
+            '\\' => {
+                i += 1;
+                let Some(&esc) = chars.get(i) else {
+                    return Err("unterminated escape sequence in string literal".to_string());
+                };
+                match esc {
+                    '"' => out.push('"'),
+                    '\\' => out.push('\\'),
+                    'n' => out.push('\n'),
+                    'r' => out.push('\r'),
+                    't' => out.push('\t'),
+                    '0' => out.push('\0'),
+                    other => {
+                        return Err(format!(
+                            "unsupported escape '\\{other}' in contract string literal"
+                        ));
+                    }
+                }
+                i += 1;
+            }
+            ch => {
+                out.push(ch);
+                i += 1;
+            }
+        }
+    }
+    Err("unterminated string literal in contract expression".to_string())
 }

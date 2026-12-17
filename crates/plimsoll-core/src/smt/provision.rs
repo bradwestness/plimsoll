@@ -19,7 +19,9 @@ use crate::smt::manifest::{
     PINNED_Z3_VERSION, Z3Arch, Z3Platform, Z3ReleaseAsset, current_arch, current_platform,
     default_tools_root, managed_executable_path, normalize_non_empty_path, resolve_asset,
 };
-use crate::smt::policy::{MAX_ARCHIVE_BYTES, Z3ResolutionAction, decide_z3_action};
+use crate::smt::policy::{
+    MAX_ARCHIVE_BYTES, Z3ResolutionAction, decide_download_policy, decide_z3_action,
+};
 
 const DEFAULT_DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(180);
 const DEFAULT_LOCK_TIMEOUT: Duration = Duration::from_secs(180);
@@ -220,12 +222,12 @@ pub fn resolve_z3(
         .as_deref()
         .is_some_and(|p| is_usable_executable(p, env.platform));
 
+    let download_policy = decide_download_policy(effective_allow_download, force_install);
     let action = decide_z3_action(
         env_override.is_some(),
         path_executable.is_some(),
         in_managed_cache,
-        effective_allow_download,
-        force_install,
+        download_policy,
     );
 
     match action {

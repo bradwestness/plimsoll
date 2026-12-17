@@ -287,6 +287,7 @@ pub fn verify_state_machine(
     let mut ctx = LowerCtx {
         overflow: spec.limits.overflow,
         panic_mode: spec.limits.panic,
+        ptr_bits: 64,
         module,
         constants: BTreeMap::new(),
         old_env: env.clone(),
@@ -295,6 +296,7 @@ pub fn verify_state_machine(
         path_cond: "true".to_string(),
         obligations: Vec::new(),
         early_returns: Vec::new(),
+        shadow_stack: Vec::new(),
         terminated: false,
     };
 

@@ -2,14 +2,14 @@
 
 use std::collections::BTreeMap;
 
-use syn::{BinOp as SynBinOp, Block, Expr, ExprIf, ExprLit, Lit, Pat, Stmt, UnOp};
+use syn::{Block, Expr, ExprIf, Pat, Stmt};
 
 use crate::analyzer::ParsedModule;
+use crate::analyzer::exports::type_to_compact_string;
 use crate::smt::expr::ContractExpr;
-use crate::smt::ops::{emit_int_binop, emit_int_cmp, push_obligation};
-use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
-use crate::smt::{calls, contract_lower, pattern};
-use crate::spec::{OverflowMode, PanicMode};
+use crate::smt::types::{RustType, SmtVal, infer_int_kind};
+use crate::smt::{calls, contract_lower, pattern, rust_ops};
+use crate::spec::{OverflowMode, PanicMode, PointerWidth};
 
 /// Lowering context carrying active bindings, path condition, and collected obligations.
 pub struct LowerCtx<'a> {
@@ -17,6 +17,8 @@ pub struct LowerCtx<'a> {
     pub overflow: OverflowMode,
     /// Panic-freedom mode.
     pub panic_mode: PanicMode,
+    /// Target pointer width in bits (`32` or `64`).
+    pub ptr_bits: u32,
     /// Parsed Rust module (enums & structs).
     pub module: &'a ParsedModule,
     /// Constant integer values from `## Constants`.
@@ -33,6 +35,8 @@ pub struct LowerCtx<'a> {
     pub obligations: Vec<(String, String)>,
     /// Early `return` values `(guard_cond, val, env_at_return)`.
     pub early_returns: Vec<(String, SmtVal, BTreeMap<String, SmtVal>)>,
+    /// Stack of lexical block frames mapping shadowed names to their prior outer binding.
+    pub shadow_stack: Vec<BTreeMap<String, Option<SmtVal>>>,
     /// `true` if the current branch already unconditionally exited.
     pub terminated: bool,
 }
@@ -78,18 +82,62 @@ impl LowerCtx<'_> {
         found
     }
 
-    /// Lowers a VerifiedMark contract expression in `env`.
+    /// Lowers a VerifiedMark contract expression in `env` under `guard`, recording soundness obligations.
     pub fn lower_contract(
         &self,
         expr: &ContractExpr,
         env: &BTreeMap<String, SmtVal>,
         expected: Option<&RustType>,
+        guard: &str,
+        obligations: &mut Vec<(String, String)>,
     ) -> Result<SmtVal, String> {
-        contract_lower::lower_contract(self, expr, env, expected)
+        contract_lower::lower_contract(self, expr, env, expected, guard, obligations)
+    }
+
+    /// Pushes a lexical block scope frame onto `shadow_stack`.
+    pub fn push_scope(&mut self) {
+        self.shadow_stack.push(BTreeMap::new());
+    }
+
+    /// Pops the innermost lexical block scope frame, restoring any shadowed outer bindings.
+    pub fn pop_scope(&mut self) {
+        if let Some(frame) = self.shadow_stack.pop() {
+            restore_frame(&mut self.env, &frame);
+        }
+    }
+
+    /// Introduces a block-scoped `let` or pattern binding without mutating shadowed outer bindings.
+    pub fn bind_local(&mut self, name: String, val: SmtVal) {
+        if let Some(frame) = self.shadow_stack.last_mut() {
+            frame
+                .entry(name.clone())
+                .or_insert_with(|| self.env.get(&name).cloned());
+        }
+        self.env.insert(name, val);
+    }
+
+    /// Returns a snapshot of `self.env` with all active local shadow frames unwound to outer scope.
+    pub fn unwound_env(&self) -> BTreeMap<String, SmtVal> {
+        let mut out = self.env.clone();
+        for frame in self.shadow_stack.iter().rev() {
+            restore_frame(&mut out, frame);
+        }
+        out
     }
 
     /// Lowers a Rust [`Block`] into its final return [`SmtVal`].
     pub fn lower_block(
+        &mut self,
+        block: &Block,
+        expected: Option<&RustType>,
+    ) -> Result<SmtVal, String> {
+        self.push_scope();
+        let res = self.lower_block_stmts(block, expected);
+        self.pop_scope();
+        res
+    }
+
+    fn lower_block_stmts(
         &mut self,
         block: &Block,
         expected: Option<&RustType>,
@@ -107,18 +155,33 @@ impl LowerCtx<'_> {
                             "uninitialized `let` binding not supported in SMT lowering".to_string()
                         );
                     };
-                    let val = self.lower_rust_expr(&init.expr, None)?;
-                    if let Pat::Ident(pi) = &local.pat {
-                        self.env.insert(pi.ident.to_string(), val);
-                    } else if let Pat::Type(pt) = &local.pat
-                        && let Pat::Ident(pi) = &*pt.pat
-                    {
-                        self.env.insert(pi.ident.to_string(), val);
-                    } else {
-                        return Err(
-                            "unsupported pattern in `let` binding (fail-closed)".to_string()
-                        );
-                    }
+                    let (name, hint) = match &local.pat {
+                        Pat::Ident(pi) => (pi.ident.to_string(), None),
+                        Pat::Type(pt) if matches!(&*pt.pat, Pat::Ident(_)) => {
+                            let Pat::Ident(pi) = &*pt.pat else {
+                                unreachable!();
+                            };
+                            let ptr_width = if self.ptr_bits == 32 {
+                                PointerWidth::Bits32
+                            } else {
+                                PointerWidth::Bits64
+                            };
+                            let parsed = RustType::parse(
+                                &type_to_compact_string(&pt.ty),
+                                self.module,
+                                ptr_width,
+                            )
+                            .ok();
+                            (pi.ident.to_string(), parsed)
+                        }
+                        _ => {
+                            return Err(
+                                "unsupported pattern in `let` binding (fail-closed)".to_string()
+                            );
+                        }
+                    };
+                    let val = self.lower_rust_expr(&init.expr, hint.as_ref())?;
+                    self.bind_local(name, val);
                 }
                 Stmt::Expr(expr, semi) => {
                     let hint = if is_last && semi.is_none() {
@@ -140,6 +203,12 @@ impl LowerCtx<'_> {
                 }
             }
         }
+        if self.terminated
+            && matches!(last_val, SmtVal::Unit)
+            && let Some(ty) = expected
+        {
+            return Ok(ty.default_smt_val(self.overflow));
+        }
         Ok(last_val)
     }
 
@@ -151,11 +220,11 @@ impl LowerCtx<'_> {
         let mut acc_val = tail;
         let mut acc_env = self.env.clone();
         for (guard, ret_val, ret_env) in self.early_returns.iter().rev() {
-            acc_val = SmtVal::ite(guard, ret_val, &acc_val)?;
+            acc_val = SmtVal::ite(guard, ret_val, &acc_val, self.overflow)?;
             let mut merged_env = BTreeMap::new();
             for (k, av) in &acc_env {
                 if let Some(rv) = ret_env.get(k) {
-                    merged_env.insert(k.clone(), SmtVal::ite(guard, rv, av)?);
+                    merged_env.insert(k.clone(), SmtVal::ite(guard, rv, av, self.overflow)?);
                 } else {
                     merged_env.insert(k.clone(), av.clone());
                 }
@@ -175,10 +244,10 @@ impl LowerCtx<'_> {
             Expr::Paren(p) => self.lower_rust_expr(&p.expr, expected),
             Expr::Group(g) => self.lower_rust_expr(&g.expr, expected),
             Expr::Block(b) => self.lower_block(&b.block, expected),
-            Expr::Lit(lit) => self.lower_lit(lit, expected),
+            Expr::Lit(lit) => calls::lower_lit(self, lit, expected),
             Expr::Path(p) => self.lower_path(p, expected),
-            Expr::Unary(u) => self.lower_unary(u, expected),
-            Expr::Binary(b) => self.lower_binary(b, expected),
+            Expr::Unary(u) => rust_ops::lower_unary(self, u, expected),
+            Expr::Binary(b) => rust_ops::lower_binary(self, b, expected),
             Expr::If(if_expr) => self.lower_if(if_expr, expected),
             Expr::Match(m) => pattern::lower_match(self, m, expected),
             Expr::Call(call) => calls::lower_call(self, call, expected),
@@ -204,7 +273,7 @@ impl LowerCtx<'_> {
                     SmtVal::Unit
                 };
                 self.early_returns
-                    .push((self.path_cond.clone(), val.clone(), self.env.clone()));
+                    .push((self.path_cond.clone(), val.clone(), self.unwound_env()));
                 self.terminated = true;
                 Ok(val)
             }
@@ -215,27 +284,6 @@ impl LowerCtx<'_> {
             }
             Expr::Reference(r) => self.lower_rust_expr(&r.expr, expected),
             _ => Err("unsupported Rust expression in SMT lowering (fail-closed)".to_string()),
-        }
-    }
-
-    /// Lowers a Rust literal expression.
-    pub fn lower_lit(&self, lit: &ExprLit, expected: Option<&RustType>) -> Result<SmtVal, String> {
-        match &lit.lit {
-            Lit::Bool(b) => Ok(SmtVal::Scalar {
-                ty: RustType::Bool,
-                expr: if b.value { "true" } else { "false" }.to_string(),
-            }),
-            Lit::Int(i) => {
-                let val: i128 = i
-                    .base10_parse()
-                    .map_err(|e| format!("invalid integer literal: {e}"))?;
-                let kind = infer_int_kind(i.suffix(), expected);
-                Ok(SmtVal::Scalar {
-                    ty: RustType::Int(kind),
-                    expr: kind.smt_literal(val, self.overflow),
-                })
-            }
-            _ => Err("unsupported literal kind in SMT lowering (fail-closed)".to_string()),
         }
     }
 
@@ -281,146 +329,6 @@ impl LowerCtx<'_> {
         Err(format!(
             "unknown identifier or path '{joined}' in SMT lowering"
         ))
-    }
-
-    fn lower_unary(
-        &mut self,
-        u: &syn::ExprUnary,
-        expected: Option<&RustType>,
-    ) -> Result<SmtVal, String> {
-        let inner = self.lower_rust_expr(&u.expr, expected)?;
-        let (ty, smt) = inner.as_scalar()?;
-        match u.op {
-            UnOp::Not(_) => match ty {
-                RustType::Bool => Ok(SmtVal::Scalar {
-                    ty: RustType::Bool,
-                    expr: format!("(not {smt})"),
-                }),
-                RustType::Int(kind) if is_bv_mode(self.overflow) => Ok(SmtVal::Scalar {
-                    ty: RustType::Int(*kind),
-                    expr: format!("(bvnot {smt})"),
-                }),
-                _ => Err("bitwise `!` on integer requires `- Overflow: bv`".to_string()),
-            },
-            UnOp::Neg(_) => match ty {
-                RustType::Int(kind) if kind.signed => {
-                    if is_bv_mode(self.overflow) {
-                        Ok(SmtVal::Scalar {
-                            ty: RustType::Int(*kind),
-                            expr: format!("(bvneg {smt})"),
-                        })
-                    } else {
-                        let expr = format!("(- {smt})");
-                        if self.overflow == OverflowMode::Checked {
-                            push_obligation(
-                                &mut self.obligations,
-                                &self.path_cond,
-                                "checked unary negation overflow",
-                                kind.int_range_assertion(&expr),
-                            );
-                        }
-                        Ok(SmtVal::Scalar {
-                            ty: RustType::Int(*kind),
-                            expr,
-                        })
-                    }
-                }
-                _ => Err("unary `-` requires signed integer".to_string()),
-            },
-            _ => Err("unsupported unary operator (fail-closed)".to_string()),
-        }
-    }
-
-    fn lower_binary(
-        &mut self,
-        b: &syn::ExprBinary,
-        expected: Option<&RustType>,
-    ) -> Result<SmtVal, String> {
-        if let Some(op) = match b.op {
-            SynBinOp::AddAssign(_) => Some("+"),
-            SynBinOp::SubAssign(_) => Some("-"),
-            SynBinOp::MulAssign(_) => Some("*"),
-            _ => None,
-        } {
-            return calls::lower_compound_assign(self, op, &b.left, &b.right);
-        }
-        if matches!(b.op, SynBinOp::And(_) | SynBinOp::Or(_)) {
-            let lhs = self.lower_rust_expr(&b.left, Some(&RustType::Bool))?;
-            let (_, l_smt) = lhs.as_scalar()?;
-            let l_smt = l_smt.to_string();
-            let saved = self.path_cond.clone();
-            self.path_cond = if matches!(b.op, SynBinOp::And(_)) {
-                self.and_path(&l_smt)
-            } else {
-                self.and_path(&format!("(not {l_smt})"))
-            };
-            let rhs = self.lower_rust_expr(&b.right, Some(&RustType::Bool))?;
-            self.path_cond = saved;
-            let (_, r_smt) = rhs.as_scalar()?;
-            let op = if matches!(b.op, SynBinOp::And(_)) {
-                "and"
-            } else {
-                "or"
-            };
-            return Ok(SmtVal::Scalar {
-                ty: RustType::Bool,
-                expr: format!("({op} {l_smt} {r_smt})"),
-            });
-        }
-        let lhs = self.lower_rust_expr(&b.left, expected)?;
-        let rhs_hint = Some(lhs.rust_type());
-        let rhs = self.lower_rust_expr(&b.right, rhs_hint.as_ref())?;
-        match b.op {
-            SynBinOp::Eq(_) => Ok(SmtVal::Scalar {
-                ty: RustType::Bool,
-                expr: SmtVal::eq_smt(&lhs, &rhs)?,
-            }),
-            SynBinOp::Ne(_) => Ok(SmtVal::Scalar {
-                ty: RustType::Bool,
-                expr: format!("(not {})", SmtVal::eq_smt(&lhs, &rhs)?),
-            }),
-            SynBinOp::Lt(_) | SynBinOp::Le(_) | SynBinOp::Gt(_) | SynBinOp::Ge(_) => {
-                let (RustType::Int(kind), l_smt) = lhs.as_scalar()? else {
-                    return Err("ordering comparison on non-integer".to_string());
-                };
-                let (_, r_smt) = rhs.as_scalar()?;
-                let op = match b.op {
-                    SynBinOp::Lt(_) => "<",
-                    SynBinOp::Le(_) => "<=",
-                    SynBinOp::Gt(_) => ">",
-                    _ => ">=",
-                };
-                emit_int_cmp(op, *kind, l_smt, r_smt, self.overflow)
-            }
-            _ => {
-                let (RustType::Int(kind), l_smt) = lhs.as_scalar()? else {
-                    return Err("arithmetic/bitwise op on non-integer".to_string());
-                };
-                let (_, r_smt) = rhs.as_scalar()?;
-                let op = match b.op {
-                    SynBinOp::Add(_) => "+",
-                    SynBinOp::Sub(_) => "-",
-                    SynBinOp::Mul(_) => "*",
-                    SynBinOp::Div(_) => "/",
-                    SynBinOp::Rem(_) => "%",
-                    SynBinOp::BitAnd(_) => "&",
-                    SynBinOp::BitOr(_) => "|",
-                    SynBinOp::BitXor(_) => "^",
-                    SynBinOp::Shl(_) => "<<",
-                    SynBinOp::Shr(_) => ">>",
-                    _ => return Err("unsupported binary operator (fail-closed)".to_string()),
-                };
-                emit_int_binop(
-                    op,
-                    *kind,
-                    l_smt,
-                    r_smt,
-                    self.overflow,
-                    &self.path_cond,
-                    &mut self.obligations,
-                )
-            }
-        }
     }
 
     fn lower_if(
@@ -478,7 +386,7 @@ impl LowerCtx<'_> {
                 } else if else_term && !then_term {
                     tv.clone()
                 } else {
-                    SmtVal::ite(&cond_smt, tv, ev)?
+                    SmtVal::ite(&cond_smt, tv, ev, self.overflow)?
                 };
                 merged_env.insert(k.clone(), merged);
             }
@@ -490,7 +398,20 @@ impl LowerCtx<'_> {
         } else if else_term && !then_term {
             Ok(then_val)
         } else {
-            SmtVal::ite(&cond_smt, &then_val, &else_val)
+            SmtVal::ite(&cond_smt, &then_val, &else_val, self.overflow)
+        }
+    }
+}
+
+fn restore_frame(env: &mut BTreeMap<String, SmtVal>, frame: &BTreeMap<String, Option<SmtVal>>) {
+    for (name, prev) in frame {
+        match prev {
+            Some(v) => {
+                env.insert(name.clone(), v.clone());
+            }
+            None => {
+                env.remove(name);
+            }
         }
     }
 }

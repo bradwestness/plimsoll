@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use crate::PlimsollError;
 use crate::smt::manifest::Z3Platform;
-use crate::smt::policy::{MAX_ARCHIVE_BYTES, can_accept_archive_bytes};
+use crate::smt::policy::{MAX_ARCHIVE_BYTES, can_accept_archive_bytes, is_https_url};
 
 const MAX_REDIRECTS: u32 = 10;
 
@@ -19,7 +19,7 @@ pub(crate) fn download_from_url(
     writer: &mut dyn Write,
     timeout: Duration,
 ) -> Result<(), PlimsollError> {
-    if !url.starts_with("https://") {
+    if !is_https_url(url) {
         return Err(PlimsollError::Z3(format!(
             "refusing non-HTTPS Z3 download URL '{url}'"
         )));

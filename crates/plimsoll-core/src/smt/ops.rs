@@ -1,5 +1,6 @@
 //! Pure SMT-LIB2 arithmetic, comparison, bitwise, and Rust method emitters.
 
+use crate::smt::expr::BinOp;
 use crate::smt::types::{IntKind, RustType, SmtVal, is_bv_mode};
 use crate::spec::OverflowMode;
 
@@ -195,6 +196,66 @@ fn emit_bv_binop(
         ty: RustType::Int(kind),
         expr,
     })
+}
+
+/// Lowers a contract integer comparison or arithmetic/bitwise binary operation with BV/signedness checks.
+pub(crate) fn emit_contract_int_binop(
+    op: BinOp,
+    l: &SmtVal,
+    r: &SmtVal,
+    overflow: OverflowMode,
+) -> Result<SmtVal, String> {
+    let is_cmp = matches!(op, BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge);
+    let err_msg = if is_cmp {
+        "ordering on non-integer in contract"
+    } else {
+        "arithmetic on non-integer in contract"
+    };
+    let (RustType::Int(l_kind), ls) = l.as_scalar()? else {
+        return Err(err_msg.to_string());
+    };
+    let (RustType::Int(r_kind), rs) = r.as_scalar()? else {
+        return Err(err_msg.to_string());
+    };
+    if is_bv_mode(overflow) && l_kind != r_kind {
+        return Err(format!(
+            "mismatched integer operand types in contract ({l_kind:?} vs {r_kind:?})"
+        ));
+    }
+    if is_cmp {
+        let s = match op {
+            BinOp::Lt => "<",
+            BinOp::Le => "<=",
+            BinOp::Gt => ">",
+            _ => ">=",
+        };
+        return emit_int_cmp(s, *l_kind, ls, rs, overflow);
+    }
+    if matches!(op, BinOp::Div | BinOp::Rem) && l_kind.signed != r_kind.signed {
+        return Err(format!(
+            "mismatched integer signedness in contract division/remainder ({l_kind:?} vs {r_kind:?})"
+        ));
+    }
+    let s = match op {
+        BinOp::Add => "+",
+        BinOp::Sub => "-",
+        BinOp::Mul => "*",
+        BinOp::Div => "/",
+        BinOp::Rem => "%",
+        BinOp::BitAnd => "&",
+        BinOp::BitOr => "|",
+        BinOp::BitXor => "^",
+        BinOp::Shl => "<<",
+        BinOp::Shr => ">>",
+        _ => unreachable!(),
+    };
+    let mut ignored = Vec::new();
+    let mode = if is_bv_mode(overflow) {
+        overflow
+    } else {
+        OverflowMode::Unbounded
+    };
+    emit_int_binop(s, *l_kind, ls, rs, mode, "true", &mut ignored)
 }
 
 /// Lowers Rust explicit integer methods (`.checked_*`, `.saturating_*`, `.wrapping_*`, `.abs_diff`).

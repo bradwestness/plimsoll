@@ -90,9 +90,15 @@ pub fn verify_function(
         }
     }
 
+    let ptr_bits = match spec.limits.pointer_width {
+        crate::spec::PointerWidth::Bits32 => 32,
+        crate::spec::PointerWidth::Bits64 | crate::spec::PointerWidth::Portable => 64,
+    };
+
     let mut ctx = LowerCtx {
         overflow: spec.limits.overflow,
         panic_mode: spec.limits.panic,
+        ptr_bits,
         module,
         constants,
         old_env: env.clone(),
@@ -101,6 +107,7 @@ pub fn verify_function(
         path_cond: "true".to_string(),
         obligations: Vec::new(),
         early_returns: Vec::new(),
+        shadow_stack: Vec::new(),
         terminated: false,
     };
 
@@ -128,36 +135,77 @@ pub fn verify_function(
         }
     }
 
-    // Assume struct invariants on entry for every input parameter matching `## Invariants`.
+    // Collect entry struct invariants and `- Given` preconditions, separating `len`-bearing
+    // formulas so their `is_ascii` obligations are discharged BEFORE they enter `assumptions`.
+    let mut deferred_assumptions: Vec<(String, Vec<(String, String)>)> = Vec::new();
     for inv in &spec.invariants {
         for (pname, pval) in &ctx.old_env {
             if let SmtVal::Struct { name, fields } = pval
                 && name == &inv.type_name
             {
-                let smt = match lower_bool_contract(&ctx, &inv.expression, fields) {
-                    Ok(s) => s,
-                    Err(msg) => {
-                        return Ok(fail(
-                            format!("invariant on '{pname}': {msg}"),
-                            &inv.type_name,
-                            inv.line,
-                        ));
-                    }
-                };
-                assumptions.push(smt);
+                let mut pre_obls = Vec::new();
+                let smt =
+                    match lower_bool_contract(&ctx, &inv.expression, fields, "true", &mut pre_obls)
+                    {
+                        Ok(s) => s,
+                        Err(msg) => {
+                            return Ok(fail(
+                                format!("invariant on '{pname}': {msg}"),
+                                &inv.type_name,
+                                inv.line,
+                            ));
+                        }
+                    };
+                if pre_obls.is_empty() {
+                    assumptions.push(smt);
+                } else {
+                    deferred_assumptions.push((smt, pre_obls));
+                }
             }
         }
     }
 
-    // Assume `- Given` preconditions from the spec (anti-cheat authoritative overlay).
     for contract in &spec_fn.contracts {
         if contract.kind == SpecContractKind::Given {
-            let smt = match lower_bool_contract(&ctx, &contract.expression, &ctx.old_env) {
+            let mut pre_obls = Vec::new();
+            let smt = match lower_bool_contract(
+                &ctx,
+                &contract.expression,
+                &ctx.old_env,
+                "true",
+                &mut pre_obls,
+            ) {
                 Ok(s) => s,
                 Err(msg) => return Ok(fail(msg, &spec_fn.name, contract.line)),
             };
-            assumptions.push(smt);
+            if pre_obls.is_empty() {
+                assumptions.push(smt);
+            } else {
+                deferred_assumptions.push((smt, pre_obls));
+            }
         }
+    }
+
+    let mut pre_cache_hits = 0usize;
+    for (smt, pre_obls) in deferred_assumptions {
+        let pre_outcome = discharge_obligations(
+            &pre_obls,
+            &decls,
+            &assumptions,
+            &enum_var_types,
+            spec_fn,
+            spec_path,
+            z3_cfg,
+        )?;
+        pre_cache_hits += pre_outcome.cache_hits;
+        if !pre_outcome.proved {
+            return Ok(ProofOutcome {
+                proved: false,
+                cache_hits: pre_cache_hits,
+                diagnostics: pre_outcome.diagnostics,
+            });
+        }
+        assumptions.push(smt);
     }
 
     // Lower the Rust implementation body and fold early returns + post-state mutations.
@@ -176,10 +224,14 @@ pub fn verify_function(
             if let Some(SmtVal::Struct { name, fields }) = post_env.get(pname)
                 && name == &inv.type_name
             {
-                let smt = match lower_bool_contract(&ctx, &inv.expression, fields) {
-                    Ok(s) => s,
-                    Err(msg) => return Ok(fail(msg, &inv.type_name, inv.line)),
-                };
+                let mut inv_obls = Vec::new();
+                let smt =
+                    match lower_bool_contract(&ctx, &inv.expression, fields, "true", &mut inv_obls)
+                    {
+                        Ok(s) => s,
+                        Err(msg) => return Ok(fail(msg, &inv.type_name, inv.line)),
+                    };
+                ctx.obligations.extend(inv_obls);
                 ctx.obligations.push((
                     format!("exit invariant '{}' on &mut {pname}", inv.type_name),
                     smt,
@@ -189,10 +241,13 @@ pub fn verify_function(
         if let SmtVal::Struct { name, fields } = &result_val
             && name == &inv.type_name
         {
-            let smt = match lower_bool_contract(&ctx, &inv.expression, fields) {
-                Ok(s) => s,
-                Err(msg) => return Ok(fail(msg, &inv.type_name, inv.line)),
-            };
+            let mut inv_obls = Vec::new();
+            let smt =
+                match lower_bool_contract(&ctx, &inv.expression, fields, "true", &mut inv_obls) {
+                    Ok(s) => s,
+                    Err(msg) => return Ok(fail(msg, &inv.type_name, inv.line)),
+                };
+            ctx.obligations.extend(inv_obls);
             ctx.obligations.push((
                 format!("exit invariant '{}' on return value", inv.type_name),
                 smt,
@@ -205,23 +260,43 @@ pub fn verify_function(
         match contract.kind {
             SpecContractKind::Given => {}
             SpecContractKind::Returns => {
-                let smt = match lower_bool_contract(&ctx, &contract.expression, &post_env) {
+                let mut post_obls = Vec::new();
+                let smt = match lower_bool_contract(
+                    &ctx,
+                    &contract.expression,
+                    &post_env,
+                    "true",
+                    &mut post_obls,
+                ) {
                     Ok(s) => s,
                     Err(msg) => return Ok(fail(msg, &spec_fn.name, contract.line)),
                 };
+                ctx.obligations.extend(post_obls);
                 ctx.obligations
                     .push((format!("Returns `{}`", contract.expression), smt));
             }
             SpecContractKind::WhenReturns => {
                 let cond_raw = contract.condition.as_deref().unwrap_or("true");
-                let cs = match lower_bool_contract(&ctx, cond_raw, &ctx.old_env) {
+                let mut cond_obls = Vec::new();
+                let cs =
+                    match lower_bool_contract(&ctx, cond_raw, &ctx.old_env, "true", &mut cond_obls)
+                    {
+                        Ok(s) => s,
+                        Err(msg) => return Ok(fail(msg, &spec_fn.name, contract.line)),
+                    };
+                let mut post_obls = Vec::new();
+                let ps = match lower_bool_contract(
+                    &ctx,
+                    &contract.expression,
+                    &post_env,
+                    &cs,
+                    &mut post_obls,
+                ) {
                     Ok(s) => s,
                     Err(msg) => return Ok(fail(msg, &spec_fn.name, contract.line)),
                 };
-                let ps = match lower_bool_contract(&ctx, &contract.expression, &post_env) {
-                    Ok(s) => s,
-                    Err(msg) => return Ok(fail(msg, &spec_fn.name, contract.line)),
-                };
+                ctx.obligations.extend(cond_obls);
+                ctx.obligations.extend(post_obls);
                 ctx.obligations.push((
                     format!("When `{cond_raw}`, returns `{}`", contract.expression),
                     format!("(=> {cs} {ps})"),
@@ -230,7 +305,7 @@ pub fn verify_function(
         }
     }
 
-    discharge_obligations(
+    let mut outcome = discharge_obligations(
         &ctx.obligations,
         &decls,
         &assumptions,
@@ -238,16 +313,20 @@ pub fn verify_function(
         spec_fn,
         spec_path,
         z3_cfg,
-    )
+    )?;
+    outcome.cache_hits += pre_cache_hits;
+    Ok(outcome)
 }
 
 fn lower_bool_contract(
     ctx: &LowerCtx<'_>,
     raw: &str,
     env: &BTreeMap<String, SmtVal>,
+    guard: &str,
+    obligations: &mut Vec<(String, String)>,
 ) -> Result<String, String> {
     let parsed = parse_contract_expr(raw)?;
-    let val = ctx.lower_contract(&parsed, env, Some(&RustType::Bool))?;
+    let val = ctx.lower_contract(&parsed, env, Some(&RustType::Bool), guard, obligations)?;
     let (_, smt) = val.as_scalar()?;
     Ok(smt.to_string())
 }
