@@ -65,7 +65,8 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 | **`plimsoll-macros`** | Proc-macro crate backing `plimsoll::spec_tests!`. |
 | **`plimsoll-core`** | Full `*.rs.v.md` parser, monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest & `Cargo.toml`/`Cargo.lock` dependency auditor, `syn` capability & purity analyzer, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM verifier, Stage 8/9 `#### Scenario:` / `#### Fuzz` / `#### Simulate` execution driver, SHA-256 disk-cached Z3 bridge, `verifiedmark-report/0.1` JSON emitter, and `ORACLE.md` MCP server. |
 | **`cargo-plimsoll`** | Cargo subcommand (`cargo plimsoll init \| setup \| guide \| check \| parse \| verify \| mcp`). |
-| **`examples/mini-redis`** | Canonical Rust example: zero-dependency `#![no_std]` `mini-redis-core` (`frame`, `connection` FSM, `store` quota & TTL) + thin `mini-redis-server` TCP shell. |
+| **`examples/mini-redis`** | Minimal `#![no_std]` verified core (`frame`, `connection` FSM, `store` quota & TTL) + thin TCP shell. |
+| **`examples/harbor`** | Full-stack 3-crate **Harbor Checkout** reference service where every crate uses Plimsoll: `#![no_std]` `harbor-core` (payload `enum`s, `?`/`From`, `## Invariants`, 6-state FSM, `&[u8]`/`&str`, `#### Fuzz`), zero-dep `harbor-shell` (trait-injected `#### Scenario:` & 40-seed `#### Simulate`), and `harbor-server` (crate `## Dependencies` audit, Z3-proved HTTP router, and loopback HTTP/1.1 tests). |
 
 ## Quick Start
 
@@ -81,7 +82,7 @@ cargo fmt --check
 cargo clippy --workspace --all-targets -- -D warnings
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --lib
 cargo test --workspace --all-features
-cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples/mini-redis
+cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples/mini-redis examples/harbor
 ```
 
 ## License

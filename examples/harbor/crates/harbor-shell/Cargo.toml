@@ -1,0 +1,14 @@
+[package]
+name = "harbor-shell"
+description = "Zero-dependency capability-confined stateful shell verified by Plimsoll Scenarios and Simulate"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+# Zero runtime dependencies! Local capability traits bridge automatically onto SimHost during verification.
+[dev-dependencies]
+plimsoll = { workspace = true, features = ["sim"] }
+
+[lints]
+workspace = true

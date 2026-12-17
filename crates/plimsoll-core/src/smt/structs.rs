@@ -235,6 +235,11 @@ pub fn lower_from_conversion(
     if same_rust_type(src_ty, dst_ty) {
         return Ok(src_val);
     }
+    if let (RustType::Int(src_k), RustType::Int(dst_k)) = (src_ty, dst_ty)
+        && is_lossless_int_from(*src_k, *dst_k)
+    {
+        return lower_lossless_int_from(&src_val, *src_k, *dst_k, ctx.overflow);
+    }
     if ctx.from_depth >= MAX_FROM_DEPTH {
         return Err(
             "maximum `From::from` conversion depth exceeded (possible cycle; fail-closed)"
@@ -383,6 +388,7 @@ fn extract_field_chain(expr: &Expr) -> Option<(String, Vec<String>)> {
     match expr {
         Expr::Paren(p) => extract_field_chain(&p.expr),
         Expr::Group(g) => extract_field_chain(&g.expr),
+        Expr::Unary(u) if matches!(u.op, syn::UnOp::Deref(_)) => extract_field_chain(&u.expr),
         Expr::Path(p) => Some((p.path.get_ident()?.to_string(), Vec::new())),
         Expr::Field(f) => {
             let (root, mut chain) = extract_field_chain(&f.base)?;
@@ -391,6 +397,39 @@ fn extract_field_chain(expr: &Expr) -> Option<(String, Vec<String>)> {
         }
         _ => None,
     }
+}
+
+fn is_lossless_int_from(src: crate::smt::types::IntKind, dst: crate::smt::types::IntKind) -> bool {
+    src.bits < dst.bits && (src.signed == dst.signed || (!src.signed && dst.signed))
+}
+
+fn lower_lossless_int_from(
+    src_val: &SmtVal,
+    src_k: crate::smt::types::IntKind,
+    dst_k: crate::smt::types::IntKind,
+    overflow: crate::spec::OverflowMode,
+) -> Result<SmtVal, String> {
+    let (_, smt) = src_val.as_scalar()?;
+    let expr = if crate::smt::types::is_bv_mode(overflow) {
+        let src_w = src_k.bv_width(overflow);
+        let dst_w = dst_k.bv_width(overflow);
+        if dst_w > src_w {
+            let ext = if src_k.signed {
+                "sign_extend"
+            } else {
+                "zero_extend"
+            };
+            format!("((_ {ext} {}) {smt})", dst_w - src_w)
+        } else {
+            smt.to_string()
+        }
+    } else {
+        smt.to_string()
+    };
+    Ok(SmtVal::Scalar {
+        ty: RustType::Int(dst_k),
+        expr,
+    })
 }
 
 fn read_field_chain<'a>(val: &'a SmtVal, path: &[String]) -> Result<&'a SmtVal, String> {

@@ -304,6 +304,29 @@ dependencies = [
 ]
 
 [[package]]
+name = "harbor-core"
+version = "0.1.0"
+dependencies = [
+ "plimsoll",
+]
+
+[[package]]
+name = "harbor-server"
+version = "0.1.0"
+dependencies = [
+ "harbor-core",
+ "harbor-shell",
+ "plimsoll",
+]
+
+[[package]]
+name = "harbor-shell"
+version = "0.1.0"
+dependencies = [
+ "plimsoll",
+]
+
+[[package]]
 name = "hashbrown"
 version = "0.17.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"

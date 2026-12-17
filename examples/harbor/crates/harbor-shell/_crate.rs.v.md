@@ -1,0 +1,13 @@
+# harbor/shell
+
+Capability-confined stateful business logic for Harbor Checkout (verified via Scenarios & Simulate).
+
+## Permissions
+- Only: `alloc, db, fs, http, clock, rng, io`
+
+## Limits
+- Overflow: checked
+- Panic: forbid
+
+## Dependencies
+- Only: `none`

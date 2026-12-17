@@ -1,0 +1,18 @@
+# Harbor Checkout — Full-Stack Plimsoll Example
+
+**Harbor Checkout** is a three-crate reference application showing how **every layer** of a Rust service—core domain logic, stateful capability shell, and HTTP server crate—can be verified mechanically with **Plimsoll** (`verifiedmark-rust/0.1`) with **zero runtime dependency on `plimsoll`**.
+
+## Architecture
+
+| Crate | Verification Coverage |
+| :--- | :--- |
+| **`harbor-core`** (`#![no_std]`, zero runtime deps) | `_crate.rs.v.md` (`- Only: pure`, `## Dependencies: - Only: none`, `#![no_std]`, `#![forbid(unsafe_code)]`), payload `enum` `match` + `?`/`From` + `## Invariants` + `&mut self` functional struct updates (`money.rs.v.md`), closed-world 6-state Mermaid `stateDiagram-v2` FSM (`lifecycle.rs.v.md`), `&[u8]` byte-slice & `&str` Z3 proofs + `#### Fuzz` (`wire.rs.v.md`), and `plimsoll::spec_tests!`. |
+| **`harbor-shell`** (zero runtime deps) | `_crate.rs.v.md` capability ceiling (`alloc, db, fs, http, clock, rng, io`), zero-dep local host traits (`CheckoutHost`, `RetryHost`) auto-bridged to `SimHost`, 4 multi-step stateful `#### Scenario:` workflows (`checkout.rs.v.md`), Z3 + `#### Fuzz` backoff bounds, and Stage 9 40-seed `#### Simulate` with Replay Determinism Gate (`retry.rs.v.md`). |
+| **`harbor-server`** (thin HTTP/1.1 adapter) | `_crate.rs.v.md` capability & per-crate `## Dependencies` audit (`harbor-core: pure`, `harbor-shell: alloc, db, fs, http, clock, rng, io`), monotonically narrowed pure Z3-proved HTTP route classifier (`router.rs.v.md`), concrete `InMemoryHarborHost`, and loopback TCP HTTP/1.1 integration tests (`main.rs`). |
+
+## Run & Verify
+
+```bash
+cargo plimsoll verify examples/harbor
+cargo test -p harbor-core -p harbor-shell -p harbor-server
+```

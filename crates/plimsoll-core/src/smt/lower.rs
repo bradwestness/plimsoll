@@ -322,8 +322,23 @@ impl LowerCtx<'_> {
             }
             Expr::Assign(assign) => structs::lower_assign(self, assign),
             Expr::Macro(m) => {
-                calls::lower_macro(self, &m.mac)?;
-                Ok(expected.map_or(SmtVal::Unit, |t| t.default_smt_val(self.overflow)))
+                let mac_path = m
+                    .mac
+                    .path
+                    .segments
+                    .iter()
+                    .map(|s| s.ident.to_string())
+                    .collect::<Vec<_>>()
+                    .join("::");
+                if matches!(
+                    mac_path.as_str(),
+                    "matches" | "core::matches" | "std::matches"
+                ) {
+                    pattern::lower_matches_macro(self, &m.mac)
+                } else {
+                    calls::lower_macro(self, &m.mac)?;
+                    Ok(expected.map_or(SmtVal::Unit, |t| t.default_smt_val(self.overflow)))
+                }
             }
             Expr::Reference(r) => self.lower_rust_expr(&r.expr, expected),
             _ => Err("unsupported Rust expression in SMT lowering (fail-closed)".to_string()),

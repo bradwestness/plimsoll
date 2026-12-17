@@ -14,6 +14,11 @@ pub(crate) fn is_int_method(method: &str) -> bool {
     matches!(
         method,
         "unsigned_abs"
+            | "is_ascii_uppercase"
+            | "is_ascii_lowercase"
+            | "is_ascii_digit"
+            | "is_ascii_alphabetic"
+            | "is_ascii_alphanumeric"
             | "clamp"
             | "checked_add"
             | "checked_sub"
@@ -134,6 +139,16 @@ pub(crate) fn lower_int_method_dispatch(
 ) -> Result<SmtVal, String> {
     if method == "unsigned_abs" {
         return lower_unsigned_abs(ctx, receiver, args, expected);
+    }
+    if matches!(
+        method,
+        "is_ascii_uppercase"
+            | "is_ascii_lowercase"
+            | "is_ascii_digit"
+            | "is_ascii_alphabetic"
+            | "is_ascii_alphanumeric"
+    ) {
+        return lower_u8_ascii_pred(ctx, receiver, args, method);
     }
 
     let expected_hint = match method {
@@ -316,4 +331,50 @@ fn lower_int_recv_and_args(
         arg_smts.push(asmt.to_string());
     }
     Ok((kind, lhs, arg_smts))
+}
+
+fn lower_u8_ascii_pred(
+    ctx: &mut LowerCtx<'_>,
+    receiver: &Expr,
+    args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+    method: &str,
+) -> Result<SmtVal, String> {
+    if !args.is_empty() {
+        return Err(format!("'.{method}()' takes no arguments"));
+    }
+    let u8_kind = IntKind {
+        signed: false,
+        bits: 8,
+    };
+    let rv = ctx.lower_rust_expr(receiver, Some(&RustType::Int(u8_kind)))?;
+    let (RustType::Int(k), r_smt) = rv.as_scalar()? else {
+        return Err(format!("'.{method}()' requires a u8 receiver"));
+    };
+    if *k != u8_kind {
+        return Err(format!("'.{method}()' requires a u8 receiver, got {k:?}"));
+    }
+    let range = |lo: i128, hi: i128| -> Result<String, String> {
+        let lo_lit = u8_kind.smt_literal(lo, ctx.overflow);
+        let hi_lit = u8_kind.smt_literal(hi, ctx.overflow);
+        let ge = emit_int_cmp(">=", u8_kind, r_smt, &lo_lit, ctx.overflow)?;
+        let le = emit_int_cmp("<=", u8_kind, r_smt, &hi_lit, ctx.overflow)?;
+        Ok(format!("(and {} {})", ge.as_scalar()?.1, le.as_scalar()?.1))
+    };
+    let expr = match method {
+        "is_ascii_uppercase" => range(65, 90)?,
+        "is_ascii_lowercase" => range(97, 122)?,
+        "is_ascii_digit" => range(48, 57)?,
+        "is_ascii_alphabetic" => format!("(or {} {})", range(65, 90)?, range(97, 122)?),
+        "is_ascii_alphanumeric" => format!(
+            "(or {} {} {})",
+            range(48, 57)?,
+            range(65, 90)?,
+            range(97, 122)?
+        ),
+        _ => return Err(format!("unsupported ASCII predicate '.{method}()'")),
+    };
+    Ok(SmtVal::Scalar {
+        ty: RustType::Bool,
+        expr,
+    })
 }
