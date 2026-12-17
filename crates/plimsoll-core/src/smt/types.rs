@@ -6,6 +6,7 @@ use crate::analyzer::ParsedModule;
 use crate::smt::payload::{
     PayloadVariant, declare_payload_enum, default_payload_enum, parse_enum_type,
 };
+use crate::smt::seq::{declare_seq_var, default_seq_val, parse_seq_type};
 use crate::smt::slices::EMPTY_BYTES_SMT;
 pub use crate::smt::value::SmtVal;
 use crate::spec::{OverflowMode, PointerWidth};
@@ -129,6 +130,13 @@ pub enum RustType {
     Str,
     /// Byte slice or byte buffer (`&[u8]`, `Vec<u8>`, `bytes`).
     Bytes,
+    /// Fixed-size array (`[T; N]`), slice (`&[T]`), or `Vec<T>` of scalar elements.
+    Seq {
+        /// Element type (`bool` or fixed-width integer).
+        elem: Box<RustType>,
+        /// Compile-time length when known (`Some(N)` for `[T; N]`, `None` for `[T]` / `Vec<T>`).
+        fixed_len: Option<usize>,
+    },
     /// Fixed-width signed/unsigned integer (`i8..i128`, `u8..u128`, `isize`, `usize`).
     Int(IntKind),
     /// `Option<T>`
@@ -191,6 +199,9 @@ impl RustType {
 
         if let Some(prim) = parse_primitive_type(&compact, ptr_bits) {
             return Ok(prim);
+        }
+        if let Some(seq_ty) = parse_seq_type(&compact, module, ptr_width, visited)? {
+            return Ok(seq_ty);
         }
         if let Some(inner) = compact
             .strip_prefix("Option<")
@@ -273,6 +284,9 @@ impl RustType {
                     ty: self.clone(),
                     expr: prefix.to_string(),
                 }
+            }
+            Self::Seq { elem, fixed_len } => {
+                declare_seq_var(elem, *fixed_len, prefix, overflow, decls, assumptions)
             }
             Self::Int(kind) => {
                 let sort = kind.smt_sort(overflow);
@@ -362,6 +376,7 @@ impl RustType {
                 ty: Self::Bytes,
                 expr: EMPTY_BYTES_SMT.to_string(),
             },
+            Self::Seq { elem, fixed_len } => default_seq_val(elem, *fixed_len, overflow),
             Self::Int(kind) => SmtVal::Scalar {
                 ty: Self::Int(*kind),
                 expr: kind.smt_literal(0, overflow),

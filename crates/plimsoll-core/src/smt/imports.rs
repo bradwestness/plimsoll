@@ -343,6 +343,7 @@ pub(crate) fn build_interface_entry(
         consts: constants.clone(),
         const_names: constants.keys().cloned().collect(),
         from_impls: BTreeMap::new(),
+        loop_invariants: BTreeMap::new(),
     };
     crate::smt::registry::VerifiedModuleEntry {
         spec_path: dep_spec_path.to_path_buf(),

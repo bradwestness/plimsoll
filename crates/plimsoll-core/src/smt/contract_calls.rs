@@ -35,6 +35,7 @@ pub(crate) fn lower_contract_call(
         },
         "unwrap_or" if args.len() == 2 => lower_unwrap_or(scope, args, env),
         "tag" if args.len() == 1 => lower_tag_call(scope, &args[0], env),
+        "forall" => crate::smt::quantifiers::lower_forall(scope, args, env),
         "starts_with"
         | "ends_with"
         | "contains"
@@ -44,6 +45,7 @@ pub(crate) fn lower_contract_call(
         | "is_ascii_alphanumeric"
         | "has_control_chars"
         | "len"
+        | "load"
         | "load_u8" => lower_seq_or_str_call(scope, name, args, env),
         _ => lower_custom_ctor(scope, name, args, env),
     }
@@ -199,6 +201,9 @@ fn lower_seq_or_str_call(
     match ty {
         RustType::Str => lower_str_call(scope, name, t_smt, &args[1..], env),
         RustType::Bytes => lower_bytes_call(scope, name, t_smt, &args[1..], env),
+        RustType::Seq { elem, .. } => {
+            crate::smt::seq::lower_seq_contract_call(scope, name, elem, t_smt, &args[1..], env)
+        }
         _ => Err(format!(
             "`{name}(...)` requires a string or byte-slice first argument"
         )),
@@ -319,7 +324,7 @@ fn lower_bytes_call(
                 expr: format!("(seq.len {b_smt})"),
             })
         }
-        "load_u8" if rest.len() == 1 => {
+        "load" | "load_u8" if rest.len() == 1 => {
             if is_bv_mode(scope.ctx.overflow) {
                 return Err(
                     "`load_u8(bytes, i)` is not supported in bit-vector overflow mode (fail-closed)"
