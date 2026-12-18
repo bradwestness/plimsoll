@@ -443,7 +443,7 @@ fn verify_behavior_impl(
             &syn_file,
             &rs_src,
             impl_path,
-            display,
+            spec_path,
             opts,
             spec_diags,
             counters,

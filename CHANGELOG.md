@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-18
+
+### Fixed
+
+- Execute `#### Case` blocks and spec-local `@file` cells through the
+  Cargo-aware example runner. Preserve binary fixtures, require valid UTF-8
+  for text values, and report a failed invocation with its inputs and seed.
+- Report incomplete and duplicate Case bindings during parsing. Keep
+  mandatory panic and overflow proofs ahead of concrete Case execution.
+
+### Changed
+
+- The Rust API's `SpecCase` carries the set of fenced bindings alongside
+  its binding values. The serialized VerifiedMark AST keeps the frozen 0.2
+  format.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added

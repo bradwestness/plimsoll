@@ -1,16 +1,20 @@
 //! Convert example rows to single-invocation scenarios for the shared runner.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::{fs, path::Path as FsPath};
 
 use quote::ToTokens;
 use syn::{Expr, ExprPath, Lit, Path, PathArguments, UnOp};
 
-use crate::analyzer::ParsedModule;
-use crate::runner::literals::translate_core_expr_to_rust;
+use crate::analyzer::{ParsedModule, exports::normalize_type};
+use crate::runner::literals::{
+    emit_byte_literal, parse_exact_utf8_literal, translate_core_expr_to_rust,
+};
 use crate::runner::scenario_ast::{
     GivenStep, ParsedScenario, ParsedScenarioStep, WhenStep, parse_then,
 };
 use crate::runner::scenario_call::parse_when;
+use crate::spec::syntax::is_safe_at_file_path;
 use crate::spec::{SpecExampleTable, SpecFunction};
 
 pub(super) struct ParsedExample {
@@ -20,10 +24,33 @@ pub(super) struct ParsedExample {
 
 pub(super) fn parse_examples(
     function: &SpecFunction,
+    module: &ParsedModule,
+    constants: &BTreeMap<&str, &str>,
+    host_traits: &BTreeSet<String>,
+    directory: &FsPath,
+) -> Result<Vec<ParsedExample>, String> {
+    let mut rows = if let Some(table) = &function.examples {
+        parse_table(function, table, module, constants, host_traits, directory)?
+    } else {
+        Vec::new()
+    };
+    rows.extend(parse_cases(
+        function,
+        module,
+        constants,
+        host_traits,
+        directory,
+    )?);
+    Ok(rows)
+}
+
+fn parse_table(
+    function: &SpecFunction,
     table: &SpecExampleTable,
     module: &ParsedModule,
     constants: &BTreeMap<&str, &str>,
     host_traits: &BTreeSet<String>,
+    directory: &FsPath,
 ) -> Result<Vec<ParsedExample>, String> {
     let params: BTreeSet<_> = function
         .parameters
@@ -45,12 +72,57 @@ pub(super) fn parse_examples(
         .iter()
         .enumerate()
         .map(|(index, row)| {
-            parse_row(function, table, row, index, module, constants, host_traits)
-                .map_err(|error| format!("example row {}: {error}", index + 1))
+            parse_row(
+                function,
+                table,
+                row,
+                index,
+                module,
+                constants,
+                host_traits,
+                directory,
+            )
+            .map_err(|error| format!("example row {}: {error}", index + 1))
         })
         .collect()
 }
 
+fn parse_cases(
+    function: &SpecFunction,
+    module: &ParsedModule,
+    constants: &BTreeMap<&str, &str>,
+    host_traits: &BTreeSet<String>,
+    directory: &FsPath,
+) -> Result<Vec<ParsedExample>, String> {
+    let mut parsed = Vec::new();
+    for (index, case) in function.cases.iter().enumerate() {
+        let label = format!("case #{}: {}", index + 1, case.label);
+        let table = SpecExampleTable {
+            headers: case.bindings.keys().cloned().collect(),
+            rows: vec![
+                case.bindings
+                    .iter()
+                    .map(|(key, value)| {
+                        if case.fenced_bindings.contains(key) {
+                            format!("{value:?}")
+                        } else {
+                            value.clone()
+                        }
+                    })
+                    .collect(),
+            ],
+        };
+        let rows = parse_table(function, &table, module, constants, host_traits, directory)
+            .map_err(|error| format!("{label}: {error}"))?;
+        for mut row in rows {
+            row.invocation.label.clone_from(&label);
+            parsed.push(row);
+        }
+    }
+    Ok(parsed)
+}
+
+#[allow(clippy::too_many_arguments)]
 fn parse_row(
     function: &SpecFunction,
     table: &SpecExampleTable,
@@ -59,6 +131,7 @@ fn parse_row(
     module: &ParsedModule,
     constants: &BTreeMap<&str, &str>,
     host_traits: &BTreeSet<String>,
+    directory: &FsPath,
 ) -> Result<ParsedExample, String> {
     let cells: BTreeMap<_, _> = table.headers.iter().map(String::as_str).zip(row).collect();
     let mut inputs = BTreeMap::new();
@@ -66,7 +139,7 @@ fn parse_row(
     for param in &function.parameters {
         if let Some(value) = cells.get(param.name.as_str()) {
             let cell = value.trim();
-            let literal = resolve_cell(cell, constants, module)?;
+            let literal = resolve_cell(cell, constants, module, directory, &param.ty)?;
             inputs.insert(param.name.clone(), literal.clone());
             arguments.push(literal);
         }
@@ -93,7 +166,7 @@ fn parse_row(
         steps.insert(0, ParsedScenarioStep::Given(GivenStep::Seed { seed }));
     }
     let expected = cells.get("returns").map_or(Ok("()".to_string()), |val| {
-        resolve_cell(val, constants, module)
+        resolve_cell(val, constants, module, directory, return_type)
     })?;
     steps.push(ParsedScenarioStep::Then(parse_then(
         &format!("returns == {expected}"),
@@ -102,8 +175,9 @@ fn parse_row(
     if let Some(stdout) = cells.get("stdout")
         && !inputs.contains_key("stdout")
     {
+        let expected_stdout = resolve_cell(stdout, constants, module, directory, "bytes")?;
         steps.push(ParsedScenarioStep::Then(parse_then(
-            &format!("stdout == {stdout}"),
+            &format!("stdout == {expected_stdout}"),
             Some(return_type),
         )?));
     }
@@ -122,6 +196,8 @@ fn resolve_cell(
     raw: &str,
     constants: &BTreeMap<&str, &str>,
     module: &ParsedModule,
+    directory: &FsPath,
+    ty: &str,
 ) -> Result<String, String> {
     let raw = raw.trim();
     let raw = raw
@@ -129,6 +205,9 @@ fn resolve_cell(
         .and_then(|s| s.strip_suffix('`'))
         .unwrap_or(raw);
     let raw = constants.get(raw).copied().unwrap_or(raw);
+    if let Some(reference) = raw.strip_prefix("@file(") {
+        return fixture_literal(reference, directory, ty);
+    }
     let normalized = raw.replace(',', "");
     let cell = if raw.contains(',') && normalized.parse::<i128>().is_ok() {
         normalized
@@ -152,6 +231,35 @@ fn resolve_cell(
             "expected a literal or data constructor in '{cell}'"
         ))
     }
+}
+
+fn fixture_literal(reference: &str, directory: &FsPath, ty: &str) -> Result<String, String> {
+    let path = parse_exact_utf8_literal(
+        reference
+            .strip_suffix(')')
+            .ok_or("unclosed @file fixture")?,
+    )?;
+    if !is_safe_at_file_path(&path) {
+        return Err(format!("unsafe @file fixture path '{path}'"));
+    }
+    let root = fs::canonicalize(directory)
+        .map_err(|error| format!("cannot resolve spec directory: {error}"))?;
+    let file = fs::canonicalize(root.join(&path))
+        .map_err(|error| format!("cannot resolve fixture '{path}': {error}"))?;
+    if !file.starts_with(&root) || !file.is_file() {
+        return Err(format!(
+            "fixture '{path}' must be a regular file inside the spec directory"
+        ));
+    }
+    let bytes =
+        fs::read(&file).map_err(|error| format!("cannot read fixture '{path}': {error}"))?;
+    if matches!(normalize_type(ty).as_str(), "&str" | "String") {
+        let text = String::from_utf8(bytes)
+            .map_err(|_| format!("text fixture '{path}' is not valid UTF-8"))?;
+        return Ok(format!("{text:?}"));
+    }
+    // The existing call and assertion parsers coerce byte literals to their native types.
+    Ok(emit_byte_literal(&bytes))
 }
 
 fn canonical_data(expr: &mut Expr, module: &ParsedModule) -> bool {

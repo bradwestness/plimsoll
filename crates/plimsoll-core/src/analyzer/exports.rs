@@ -184,7 +184,7 @@ fn extract_params(sig: &Signature) -> Vec<(String, String)> {
         .collect()
 }
 
-fn normalize_type(raw: &str) -> String {
+pub(crate) fn normalize_type(raw: &str) -> String {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
     let compact = compact.replace("plimsoll::sim::SimHost", "SimHost");
     match compact.as_str() {

@@ -1,6 +1,6 @@
 //! Function-body (`Case`, `Scenario`, `Fuzz`, `Simulate`, contracts, and GFM tables) parsing.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runner::literals::expr_mentions_ident;
 use crate::spec::model::{
@@ -47,6 +47,7 @@ impl BodyState {
             func.cases.push(SpecCase {
                 label: label.trim().to_string(),
                 bindings: BTreeMap::new(),
+                fenced_bindings: BTreeSet::new(),
             });
         } else if let Some(label) = heading.strip_prefix("Scenario:") {
             self.cur_sub = "scenario".to_string();
@@ -105,12 +106,20 @@ impl BodyState {
                 None
             }
             "case" => {
-                if let Some((raw_k, raw_v)) =
-                    stripped.strip_prefix("- ").and_then(|s| s.split_once(':'))
-                {
+                if let Some(binding) = stripped.strip_prefix("- ") {
+                    let Some((raw_k, raw_v)) = binding.split_once(':') else {
+                        return Some("expected a named Case binding followed by ':'".to_string());
+                    };
                     let key = unwrap_backticks(raw_k)
                         .unwrap_or_else(|| raw_k.trim())
                         .to_string();
+                    if func
+                        .cases
+                        .last()
+                        .is_some_and(|case| case.bindings.contains_key(&key))
+                    {
+                        return Some(format!("duplicate Case binding '{key}'"));
+                    }
                     let val = raw_v.trim();
                     if val.is_empty() {
                         self.pending_case_key = Some(key);
@@ -260,6 +269,7 @@ impl BodyState {
             && let Some(key) = self.pending_case_key.take()
             && let Some(case) = last_fn.and_then(|f| f.cases.last_mut())
         {
+            case.fenced_bindings.insert(key.clone());
             case.bindings.insert(key, content.to_string());
             return FenceOutcome::None;
         }

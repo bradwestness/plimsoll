@@ -365,7 +365,7 @@ impl VerifiedRegistry {
                 &syn_file,
                 &rs_src,
                 &impl_path,
-                &display,
+                dep_spec_path,
                 &opts,
                 &mut diagnostics,
                 &mut counters,

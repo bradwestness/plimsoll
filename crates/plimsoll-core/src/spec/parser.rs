@@ -1,5 +1,7 @@
 //! State-machine parser for VerifiedMark Core `v0.2` + Rust Profile (`verifiedmark-rust/0.2`).
 
+mod validation;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::spec::body::{BodyState, FenceOutcome};
@@ -161,6 +163,9 @@ impl SpecParser {
                 continue;
             }
 
+            if !stripped.is_empty() {
+                self.reject_unfinished_case_binding(Some(line_no));
+            }
             for bad_ref in find_unsafe_at_file_refs(&stripped) {
                 self.err(
                     format!("unsafe @file fixture path '{bad_ref}'"),
@@ -174,6 +179,7 @@ impl SpecParser {
         if in_fence {
             self.err("unclosed fenced code block", Some(fence_start), None);
         }
+        self.reject_unfinished_case_binding(None);
 
         self.finalize();
         if self
@@ -214,6 +220,16 @@ impl SpecParser {
         ParseResult {
             spec: Some(doc),
             diagnostics: self.diagnostics.clone(),
+        }
+    }
+
+    fn reject_unfinished_case_binding(&mut self, line: Option<usize>) {
+        if let Some(key) = self.body.pending_case_key.take() {
+            self.err(
+                format!("Case binding '{key}' requires a fenced value"),
+                line,
+                None,
+            );
         }
     }
 
@@ -452,48 +468,6 @@ impl SpecParser {
                 }
             }
             _ => {}
-        }
-    }
-
-    fn finalize(&mut self) {
-        if self.h1_count == 0 || self.name.is_empty() {
-            self.err("missing top-level '# <name>' heading", Some(1), None);
-        }
-        if self.doc_kinds_seen > 1 {
-            self.err(
-                "document must contain at most one of '## Behavior', '## Interface', or '## Tests'",
-                None,
-                None,
-            );
-        }
-        let kind = self.doc_kind;
-        if self.implements_line.is_some() && kind != Some(DocumentKind::Behavior) {
-            self.err(
-                "'## Implements' is only allowed on '## Behavior' documents",
-                self.implements_line,
-                None,
-            );
-        }
-        let bad_bind = !matches!(kind, None | Some(DocumentKind::Behavior));
-        if self.seen_h2.contains("bindings") && bad_bind {
-            let line = self.bindings.first().map(|b| b.line);
-            self.err("'## Bindings' not allowed on Interface/Tests", line, None);
-        }
-        let missing_expect = self.has_expect_section && self.expect_stage.is_none();
-        if missing_expect
-            && !self
-                .diagnostics
-                .iter()
-                .any(|d| d.message.contains("Expect Failure"))
-        {
-            self.err(
-                "'## Expect Failure' requires '- Stage: `<stage>`'",
-                None,
-                None,
-            );
-        }
-        for (msg, line, name) in BodyState::validate_functions(&self.functions) {
-            self.err(msg, Some(line), Some(&name));
         }
     }
 }
