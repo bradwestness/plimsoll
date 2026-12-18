@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Added two-mode `for i in lo..hi` / `for i in lo..=hi` and slice/array iterator (`for x in s`, `for &x in s`, `for x in s.iter()`, `for (i, x) in s.iter().enumerate()`) SMT lowering: exact quantifier-free unrolling (Mode A, `<= 32` iterations including `0..arr.len()` and `for &x in arr` on fixed arrays) and inductive Hoare-logic loop invariants (Mode B, handling `eff_hi` empty ranges, modified-variable havocing, early `return` paths, anti-circularity assumption watermarks, and a ghost `index` invariant binder for `for x in s` when no outer `index` variable is in scope). Unannotated symbolic/large loops, `iter_mut()`, `while`, `loop`, `break`, `continue`, `&mut`, loop-variable mutation, and BV-mode quantifiers/inductive loops/slice iterators fail closed.
   - Dogfooded in `examples/harbor/crates/harbor-core` (`wire::all_bytes_ascii_printable` inductive `&[u8]` loop and `money::sum_four_items` unrolled `&[u64; 4]` loop) and added `crates/plimsoll-core/tests/loops_and_forall.rs`.
 
+### Fixed
+
+- **Crate-aware executable specs:** Plimsoll runs scenarios, fuzzing, and simulations through the Rust crate's module tree, so functions can use sibling modules and crate-root items. Greenhouse now keeps its verified timing policy next to the watering service.
+
 ## [0.2.0] - 2026-12-17
 
 ### Changed

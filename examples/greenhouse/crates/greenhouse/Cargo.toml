@@ -6,8 +6,8 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
-[dependencies]
-greenhouse-policy = { path = "../greenhouse-policy" }
+[dev-dependencies]
+plimsoll.workspace = true
 
 [lints]
 workspace = true

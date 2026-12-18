@@ -460,25 +460,8 @@ fn rejects_impure_callees_and_limit_mismatches() {
     );
 }
 
-#[test]
-fn stage8_scenario_and_fuzz_harness_links_local_path_dependencies() {
-    let ws = TempDir::new().unwrap();
-    let dep = ws.path().join("tag-core");
-    let service = ws.path().join("tag-service");
-    std::fs::create_dir_all(dep.join("src")).unwrap();
+fn write_tag_service_fixture(service: &Path) {
     std::fs::create_dir_all(service.join("src")).unwrap();
-
-    std::fs::write(
-        dep.join("Cargo.toml"),
-        "[package]\nname = \"tag-core\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
-    )
-    .unwrap();
-    std::fs::write(
-        dep.join("src/lib.rs"),
-        "#![no_std]\npub fn is_ok_tag(s: &str) -> bool { s.starts_with(\"ok_\") }\n",
-    )
-    .unwrap();
-
     std::fs::write(
         service.join("Cargo.toml"),
         "[package]\nname = \"tag-service\"\nversion = \"0.1.0\"\nedition = \"2024\"\n\n[dependencies]\ntag-core = { path = \"../tag-core\" }\n",
@@ -536,8 +519,48 @@ pub fn check_tag(tag: &str) -> bool {
 "#,
     )
     .unwrap();
+}
 
-    let report = verify_dir(&service);
+#[test]
+fn stage8_scenario_and_fuzz_harness_links_local_path_dependencies() {
+    let ws = TempDir::new().unwrap();
+    let dep = ws.path().join("tag-core");
+    let service = ws.path().join("tag-service");
+    std::fs::create_dir_all(dep.join("src")).unwrap();
+
+    let workspace_manifest = ws.path().join("Cargo.toml");
+    let workspace = "[workspace]\nmembers = [\"tag-core\", \"tag-service\"]\nresolver = \"2\"\n\n[workspace.package]\nversion = \"0.1.0\"\n";
+    std::fs::write(&workspace_manifest, workspace).unwrap();
+    let dep_manifest = dep.join("Cargo.toml");
+    let dependency = "[package]\nname = \"tag-core\"\nversion.workspace = true\nedition = \"2015\"\n\n[features]\ndefault = [\"checked\"]\nchecked = []\n";
+    std::fs::write(&dep_manifest, dependency).unwrap();
+    std::fs::write(
+        dep.join("src/lib.rs"),
+        r#"#![no_std]
+
+fn gen() -> &'static str {
+    if cfg!(feature = "checked") && env!("CARGO_PKG_VERSION") == "0.1.0" {
+        "ok_"
+    } else {
+        "review_"
+    }
+}
+
+pub fn is_ok_tag(s: &str) -> bool { s.starts_with(gen()) }
+"#,
+    )
+    .unwrap();
+    write_tag_service_fixture(&service);
+
+    let opts = VerifyOptions {
+        z3: Z3Config {
+            cache_dir: Some(ws.path().join("cache")),
+            ..Z3Config::default()
+        },
+        ..VerifyOptions::default()
+    };
+    let verify = || verify_paths(std::slice::from_ref(&service), &opts).unwrap();
+    let report = verify();
     assert!(
         report.passed,
         "Stage 8 scenario & fuzz harness should compile and link local path dep: {:?}",
@@ -545,6 +568,24 @@ pub fn check_tag(tag: &str) -> bool {
     );
     assert_eq!(report.scenarios_passed(), 2);
     assert_eq!(report.summary.fuzz_runs, 16);
+
+    for (dependency, workspace) in [
+        (
+            dependency.replace("[\"checked\"]", "[]"),
+            workspace.to_owned(),
+        ),
+        (dependency.to_owned(), workspace.replace("0.1.0", "0.2.0")),
+    ] {
+        std::fs::write(&dep_manifest, dependency).unwrap();
+        std::fs::write(&workspace_manifest, workspace).unwrap();
+        let report = verify();
+        assert_eq!(report.stage, "scenario", "{:?}", report.diagnostics);
+        assert!(report.diagnostics.iter().any(|diagnostic| {
+            diagnostic
+                .message
+                .contains("accepts valid tag via local path dep crate")
+        }));
+    }
 }
 
 #[test]

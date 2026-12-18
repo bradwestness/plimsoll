@@ -12,7 +12,6 @@ members = [
     "examples/harbor/crates/harbor-server",
     "examples/beacon/crates/beacon",
     "examples/greenhouse/crates/greenhouse",
-    "examples/greenhouse/crates/greenhouse-policy",
     "examples/trendline/crates/trendline",
 ]
 

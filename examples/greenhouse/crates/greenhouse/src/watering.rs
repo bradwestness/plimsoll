@@ -1,6 +1,6 @@
 //! Checks and records completed watering through an injected host.
 
-use greenhouse_policy::timing::cooldown_elapsed;
+use crate::timing::cooldown_elapsed;
 
 /// Clock and record store used by the watering service.
 pub trait WateringHost {

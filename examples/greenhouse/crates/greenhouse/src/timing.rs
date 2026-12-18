@@ -1,4 +1,4 @@
-//! Pure arithmetic for watering cooldowns.
+//! Pure arithmetic for watering cooldowns, shared by the service and its executable specs.
 
 /// Reports whether a positive cooldown has elapsed since a valid last watering time.
 pub fn cooldown_elapsed(now_ms: i64, last_ms: i64, interval_ms: i64) -> bool {
