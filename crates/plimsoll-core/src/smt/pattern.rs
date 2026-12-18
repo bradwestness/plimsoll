@@ -50,6 +50,15 @@ pub fn lower_matches_macro(ctx: &mut LowerCtx<'_>, mac: &syn::Macro) -> Result<S
         attrs: Vec::new(),
         underscore_token: syn::token::Underscore::default(),
     });
+    let first_pat = match args.guard {
+        Some((if_token, guard)) => Pat::Guard(syn::PatGuard {
+            attrs: Vec::new(),
+            pat: Box::new(args.pat),
+            if_token,
+            guard,
+        }),
+        None => args.pat,
+    };
     let synth = ExprMatch {
         attrs: Vec::new(),
         match_token: syn::token::Match::default(),
@@ -58,8 +67,7 @@ pub fn lower_matches_macro(ctx: &mut LowerCtx<'_>, mac: &syn::Macro) -> Result<S
         arms: vec![
             Arm {
                 attrs: Vec::new(),
-                pat: args.pat,
-                guard: args.guard,
+                pat: first_pat,
                 fat_arrow_token: syn::token::FatArrow::default(),
                 body: Box::new(true_expr),
                 comma: Some(syn::token::Comma::default()),
@@ -67,7 +75,6 @@ pub fn lower_matches_macro(ctx: &mut LowerCtx<'_>, mac: &syn::Macro) -> Result<S
             Arm {
                 attrs: Vec::new(),
                 pat: wild_pat,
-                guard: None,
                 fat_arrow_token: syn::token::FatArrow::default(),
                 body: Box::new(false_expr),
                 comma: None,
@@ -112,12 +119,16 @@ pub fn lower_match(
         ctx.path_cond = saved_path.clone();
         ctx.push_scope();
         let arm_res = (|| -> Result<Option<(String, String, SmtVal, bool)>, String> {
-            let Some(mut pat_cond) = match_pat(ctx, &arm.pat, &scrutinees)? else {
+            let (arm_pat, arm_guard) = match &arm.pat {
+                Pat::Guard(pg) => (&*pg.pat, Some(&*pg.guard)),
+                other => (other, None),
+            };
+            let Some(mut pat_cond) = match_pat(ctx, arm_pat, &scrutinees)? else {
                 return Ok(None);
             };
             let pre_guard = conjoin(&not_prev, &pat_cond);
             ctx.path_cond = conjoin(&saved_path, &pre_guard);
-            if let Some((_, guard_expr)) = &arm.guard {
+            if let Some(guard_expr) = arm_guard {
                 let gval = ctx.lower_rust_expr(guard_expr, Some(&RustType::Bool))?;
                 let (_, gsmt) = gval.as_scalar()?;
                 pat_cond = conjoin(&pat_cond, gsmt);

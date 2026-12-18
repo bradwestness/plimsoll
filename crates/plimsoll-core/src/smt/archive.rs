@@ -127,13 +127,17 @@ pub(crate) fn extract_and_install_with_limits(
         let mut entry = archive
             .by_index(idx)
             .map_err(|e| PlimsollError::Z3(format!("failed to read ZIP entry #{idx}: {e}")))?;
+        let entry_name = entry
+            .name()
+            .map_err(|e| PlimsollError::Z3(format!("failed to decode ZIP entry #{idx} name: {e}")))?
+            .into_owned();
         let Some((safe_name, is_main)) =
-            classify_entry(entry.name(), &asset.executable_name, is_windows)
+            classify_entry(&entry_name, &asset.executable_name, is_windows)
         else {
             continue;
         };
 
-        validate_regular_entry(&entry)?;
+        validate_regular_entry(&entry, &entry_name)?;
 
         if !seen_names.insert(safe_name.to_ascii_lowercase()) {
             return Err(PlimsollError::Z3(format!(
@@ -150,14 +154,14 @@ pub(crate) fn extract_and_install_with_limits(
             max_total_bytes,
         ) {
             return Err(PlimsollError::Z3(format!(
-                "archive entry '{}' exceeds extraction count or byte budget",
-                entry.name()
+                "archive entry '{entry_name}' exceeds extraction count or byte budget"
             )));
         }
 
         let staged_path = stage_dir.join(&safe_name);
         extract_bounded_entry(
             &mut entry,
+            &entry_name,
             &staged_path,
             max_entry_bytes,
             max_total_bytes,
@@ -246,19 +250,20 @@ fn is_windows_runtime_dll(file_name: &str) -> bool {
     is_windows_runtime_dll_lower(&lower)
 }
 
-fn validate_regular_entry<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<(), PlimsollError> {
+fn validate_regular_entry<R: Read>(
+    entry: &zip::read::ZipFile<'_, R>,
+    entry_name: &str,
+) -> Result<(), PlimsollError> {
     if entry.is_symlink() {
         return Err(PlimsollError::Z3(format!(
-            "archive entry '{}' is a symlink and was rejected",
-            entry.name()
+            "archive entry '{entry_name}' is a symlink and was rejected"
         )));
     }
     if let Some(mode) = entry.unix_mode() {
         let file_type = mode & POSIX_FILE_TYPE_MASK;
         if file_type != 0 && file_type != POSIX_REGULAR_FILE {
             return Err(PlimsollError::Z3(format!(
-                "archive entry '{}' is not a regular file (POSIX file type 0x{file_type:04X} rejected)",
-                entry.name()
+                "archive entry '{entry_name}' is not a regular file (POSIX file type 0x{file_type:04X} rejected)"
             )));
         }
     }
@@ -267,6 +272,7 @@ fn validate_regular_entry<R: Read>(entry: &zip::read::ZipFile<'_, R>) -> Result<
 
 fn extract_bounded_entry<R: Read>(
     entry: &mut zip::read::ZipFile<'_, R>,
+    entry_name: &str,
     dest_path: &Path,
     max_entry_bytes: u64,
     max_total_bytes: u64,
@@ -290,8 +296,7 @@ fn extract_bounded_entry<R: Read>(
             .filter(|&v| v <= max_entry_bytes)
             .ok_or_else(|| {
                 PlimsollError::Z3(format!(
-                    "extracted entry '{}' exceeded {max_entry_bytes} bytes",
-                    entry.name()
+                    "extracted entry '{entry_name}' exceeded {max_entry_bytes} bytes"
                 ))
             })?;
         *total_bytes = total_bytes

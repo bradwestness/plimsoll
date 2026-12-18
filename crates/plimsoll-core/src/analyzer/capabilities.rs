@@ -285,7 +285,7 @@ impl<'ast> Visit<'ast> for CapabilityVisitor<'_> {
         if is_cfg_test(&node.attrs) {
             return;
         }
-        if node.sig.unsafety.is_some() {
+        if matches!(node.sig.safety, syn::Safety::Unsafe(_)) {
             self.require_cap("unsafe", &format!("unsafe fn `{}`", node.sig.ident));
         }
         if node.sig.abi.is_some() {
