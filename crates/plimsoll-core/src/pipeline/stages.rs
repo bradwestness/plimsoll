@@ -23,11 +23,11 @@ pub(crate) fn run_exec_stages(
     spec_diags: &mut Vec<Diagnostic>,
     counters: &mut RunCounters,
 ) {
-    // Stage 8: scenario (stateful `#### Scenario:` against SimHost & bounded seeded `#### Fuzz`)
+    // Stage 8: example tables, stateful scenarios and deterministic fuzzing.
     if spec
         .functions
         .iter()
-        .any(|f| !f.scenarios.is_empty() || !f.fuzz.is_empty())
+        .any(|f| f.examples.is_some() || !f.scenarios.is_empty() || !f.fuzz.is_empty())
     {
         let outcome = crate::runner::run_scenarios_and_fuzz(
             spec,
@@ -41,6 +41,7 @@ pub(crate) fn run_exec_stages(
             opts.seed_override,
         );
         counters.scenarios_passed += outcome.scenarios_passed;
+        counters.summary.examples_checked += outcome.examples_checked;
         counters.summary.fuzz_runs += outcome.fuzz_runs_passed;
         spec_diags.extend(outcome.diagnostics);
     }
@@ -117,6 +118,10 @@ pub(crate) fn run_proof_stage(
             continue;
         }
         if let Some(impl_fn) = module.find_fn_or_trait_method(&spec_fn.name) {
+            if opts.check_only {
+                proved_fns.insert(spec_fn.name.clone());
+                continue;
+            }
             let outcome = verify_function_with_scope(
                 spec_fn, impl_fn, spec, module, imported, display, &opts.z3,
             )?;
@@ -124,6 +129,12 @@ pub(crate) fn run_proof_stage(
             if outcome.proved {
                 summary.proofs_proved += 1;
                 proved_fns.insert(spec_fn.name.clone());
+            } else if outcome.diagnostics.is_empty() {
+                spec_diags.push(
+                    Diagnostic::error("proof", "proof failed without a diagnostic")
+                        .with_spec(display)
+                        .with_target(&spec_fn.name),
+                );
             } else {
                 spec_diags.extend(outcome.diagnostics);
             }
@@ -132,6 +143,10 @@ pub(crate) fn run_proof_stage(
 
     if opts.function_filter.is_none() {
         for fsm in &spec.state_machines {
+            if opts.check_only {
+                proved_fns.extend(fsm.target_method.iter().cloned());
+                continue;
+            }
             let (fsm_diags, hits) = verify_state_machine(fsm, spec, module, display, &opts.z3)?;
             summary.proofs_cached += hits;
             if fsm_diags.is_empty() {

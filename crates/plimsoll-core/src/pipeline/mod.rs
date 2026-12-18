@@ -1,6 +1,6 @@
 //! Multi-stage VerifiedMark verification pipeline (`SPEC.md` §12, 11 canonical stages).
 
-mod stages;
+pub(crate) mod stages;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -225,12 +225,6 @@ fn verify_single_spec(
         }
     }
 
-    for func in &spec.functions {
-        if let Some(tbl) = &func.examples {
-            counters.summary.examples_checked += tbl.rows.len();
-        }
-    }
-
     let impl_path = opts
         .implementation_path
         .clone()
@@ -442,6 +436,19 @@ fn verify_behavior_impl(
         &mut counters.summary,
     )?;
     registry.in_progress.remove(&spec_canon);
+    if spec_diags.is_empty() && opts.function_filter.is_none() {
+        run_exec_stages(
+            spec,
+            &merged_module,
+            &syn_file,
+            &rs_src,
+            impl_path,
+            display,
+            opts,
+            spec_diags,
+            counters,
+        );
+    }
     if spec_diags.is_empty() {
         if opts.function_filter.is_none() {
             let mut constants = module.consts.clone();
@@ -461,9 +468,6 @@ fn verify_behavior_impl(
                     is_interface: false,
                     proved_fns,
                 },
-            );
-            run_exec_stages(
-                spec, &module, &syn_file, &rs_src, impl_path, display, opts, spec_diags, counters,
             );
         }
     } else if let Some(first) = spec_diags.first() {

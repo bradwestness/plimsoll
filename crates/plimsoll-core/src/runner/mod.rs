@@ -6,6 +6,7 @@ pub mod compile;
 mod crate_context;
 mod crate_overlay;
 pub mod deps;
+mod examples;
 pub mod fuzz_ast;
 pub mod literals;
 mod macro_inputs;
@@ -23,8 +24,9 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::analyzer::ParsedModule;
-use crate::runner::codegen::generate_harness;
+use crate::runner::codegen::generate_execution_harness;
 use crate::runner::compile::run_harness;
+use crate::runner::examples::parse_examples;
 use crate::runner::fuzz_ast::parse_fuzz_block;
 use crate::runner::scenario_ast::parse_scenario;
 use crate::runner::sim_runtime::discover_host_traits;
@@ -37,6 +39,8 @@ const RESULT_PREFIX: &str = "__PLIMSOLL_RESULT__:";
 /// Aggregated outcome of executing all `#### Scenario:` and `#### Fuzz` blocks in a spec.
 #[derive(Debug, Clone, Default)]
 pub struct ScenarioOutcome {
+    /// Number of inline example rows that passed.
+    pub examples_checked: usize,
     /// Number of `#### Scenario:` blocks that passed.
     pub scenarios_passed: usize,
     /// Total number of `#### Fuzz` runs that passed across all fuzz blocks.
@@ -76,10 +80,27 @@ pub fn run_scenarios_and_fuzz(
     let host_traits = discover_host_traits(syn_file);
     let host_trait_names: BTreeSet<String> = host_traits.iter().map(|t| t.name.clone()).collect();
 
+    let constants = spec
+        .constants
+        .iter()
+        .map(|c| (c.name.as_str(), c.raw_value.as_str()))
+        .collect();
+    let mut parsed_examples = Vec::new();
     let mut parsed_scenarios = Vec::new();
     let mut parsed_fuzz = Vec::new();
 
     for spec_fn in &spec.functions {
+        if let Some(table) = &spec_fn.examples {
+            match parse_examples(spec_fn, table, module, &constants, &host_trait_names) {
+                Ok(rows) => parsed_examples.extend(rows),
+                Err(msg) => outcome.diagnostics.push(
+                    Diagnostic::error("scenario", msg)
+                        .with_spec(spec_display)
+                        .with_target(&spec_fn.name)
+                        .with_line(spec_fn.line),
+                ),
+            }
+        }
         for sc in &spec_fn.scenarios {
             match parse_scenario(&spec_fn.name, spec_fn.line, sc, module, &host_trait_names) {
                 Ok(parsed) => parsed_scenarios.push(parsed),
@@ -104,11 +125,22 @@ pub fn run_scenarios_and_fuzz(
         }
     }
 
-    if !outcome.diagnostics.is_empty() || (parsed_scenarios.is_empty() && parsed_fuzz.is_empty()) {
+    if !outcome.diagnostics.is_empty()
+        || (parsed_examples.is_empty() && parsed_scenarios.is_empty() && parsed_fuzz.is_empty())
+    {
         return outcome;
     }
 
-    let mut expected: Vec<(&str, &str, String)> = Vec::new();
+    let mut expected: Vec<(&str, &str, String)> = parsed_examples
+        .iter()
+        .map(|row| {
+            (
+                "example",
+                row.invocation.owner_fn.as_str(),
+                row.invocation.label.clone(),
+            )
+        })
+        .collect();
     for sc in &parsed_scenarios {
         expected.push(("scenario", sc.owner_fn.as_str(), sc.label.clone()));
     }
@@ -119,8 +151,13 @@ pub fn run_scenarios_and_fuzz(
             format!("fuzz#{}", fz.block_index + 1),
         ));
     }
-    let harness_src =
-        generate_harness(&parsed_scenarios, &parsed_fuzz, &host_traits, seed_override);
+    let harness_src = generate_execution_harness(
+        &parsed_examples,
+        &parsed_scenarios,
+        &parsed_fuzz,
+        &host_traits,
+        seed_override,
+    );
     let has_no_std = file_has_no_std_attr(syn_file);
 
     let run = match run_harness(
@@ -170,6 +207,7 @@ fn collect_harness_results(
     for rec in &records {
         if rec.passed {
             match rec.kind.as_str() {
+                "example" => outcome.examples_checked += 1,
                 "scenario" => outcome.scenarios_passed += 1,
                 "fuzz" | "simulate" => outcome.fuzz_runs_passed += rec.runs,
                 _ => {}
@@ -181,6 +219,8 @@ fn collect_harness_results(
                 .unwrap_or("scenario/fuzz assertion failed");
             let msg = if rec.kind == "scenario" {
                 format!("Scenario '{}' failed: {detail}", rec.label)
+            } else if rec.kind == "example" {
+                format!("{} failed: {detail}", rec.label)
             } else {
                 detail.to_string()
             };

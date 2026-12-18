@@ -106,20 +106,28 @@ pub struct Witness {
 
 impl Witness {
     /// Builds a structured witness from a kind and stringified variable map (extracting `"seed"`
-    /// when `kind` is `"fuzz"`, `"scenario"`, or `"simulate"`).
+    /// for example, fuzz, scenario, and simulation failures).
     pub fn from_string_map(kind: impl Into<String>, map: BTreeMap<String, String>) -> Self {
         let kind_str = kind.into();
         let mut seed = None;
         let mut inputs = BTreeMap::new();
         for (k, v) in map {
             if k == "seed"
-                && matches!(kind_str.as_str(), "fuzz" | "scenario" | "simulate")
+                && matches!(
+                    kind_str.as_str(),
+                    "example" | "fuzz" | "scenario" | "simulate"
+                )
                 && let Ok(parsed) = v.parse::<u64>()
             {
                 seed = Some(parsed);
                 continue;
             }
-            inputs.insert(k, Value::String(v));
+            let name = if kind_str == "example" {
+                k.strip_prefix("input:").unwrap_or(&k).to_string()
+            } else {
+                k
+            };
+            inputs.insert(name, Value::String(v));
         }
         Self {
             kind: Some(kind_str),

@@ -22,11 +22,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Check out the frozen VerifiedMark corpus
+      - name: Check out the pinned VerifiedMark corpus
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
-          ref: 3dcc2150369b735473c713cfd31edaed0d92d289 # v0.2.0
+          ref: 440f4bcf4ec22079a4be5d0c66dba755922cddc6 # v0.2.2
           path: .verifiedmark-reference
 
       - name: Install Z3
@@ -61,3 +61,8 @@ jobs:
 
       - name: Verify Plimsoll specs and example apps
         run: cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples
+
+      - name: Check shared proof and execution verdicts
+        run: |
+          cargo build --locked -p cargo-plimsoll
+          python3 .verifiedmark-reference/scripts/check-shared-execution.py rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json

@@ -2,6 +2,7 @@
 
 use std::fmt::Write as _;
 
+use crate::runner::examples::ParsedExample;
 use crate::runner::fuzz_ast::{FuzzGenerator, ParsedFuzz};
 use crate::runner::literals::{emit_byte_slice_expr, emit_str_expr};
 use crate::runner::prelude::HARNESS_PRELUDE;
@@ -17,19 +18,38 @@ pub fn generate_harness(
     host_traits: &[LocalHostTrait],
     seed_override: Option<u64>,
 ) -> String {
+    generate_execution_harness(&[], scenarios, fuzz_blocks, host_traits, seed_override)
+}
+
+pub(super) fn generate_execution_harness(
+    examples: &[ParsedExample],
+    scenarios: &[ParsedScenario],
+    fuzz_blocks: &[ParsedFuzz],
+    host_traits: &[LocalHostTrait],
+    seed_override: Option<u64>,
+) -> String {
     let mut out = String::with_capacity(8192);
     out.push_str(HARNESS_PRELUDE);
     emit_host_trait_bridges(&mut out, host_traits);
 
+    for (idx, example) in examples.iter().enumerate() {
+        emit_scenario_fn(
+            &mut out,
+            idx,
+            &example.invocation,
+            seed_override,
+            Some(example),
+        );
+    }
     for (idx, sc) in scenarios.iter().enumerate() {
-        emit_scenario_fn(&mut out, idx, sc, seed_override);
+        emit_scenario_fn(&mut out, idx + examples.len(), sc, seed_override, None);
     }
     for (idx, fz) in fuzz_blocks.iter().enumerate() {
         emit_fuzz_fn(&mut out, idx, fz, seed_override);
     }
 
     out.push_str("fn main() {\n");
-    for idx in 0..scenarios.len() {
+    for idx in 0..examples.len() + scenarios.len() {
         let _ = writeln!(out, "    __run_scenario_{idx}();");
     }
     for idx in 0..fuzz_blocks.len() {
@@ -39,7 +59,18 @@ pub fn generate_harness(
     out
 }
 
-fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario, seed_override: Option<u64>) {
+fn emit_scenario_fn(
+    out: &mut String,
+    idx: usize,
+    sc: &ParsedScenario,
+    seed_override: Option<u64>,
+    example: Option<&ParsedExample>,
+) {
+    let kind = if example.is_some() {
+        "example"
+    } else {
+        "scenario"
+    };
     let target_lit = emit_str_expr(&sc.owner_fn);
     let label_lit = emit_str_expr(&sc.label);
     let init_seed = seed_override.unwrap_or(1);
@@ -53,7 +84,12 @@ fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario, seed_over
     for (step_idx, step) in sc.steps.iter().enumerate() {
         let step_no = step_idx + 1;
         match step {
-            ParsedScenarioStep::Given(g) => emit_given_step(out, step_no, g),
+            ParsedScenarioStep::Given(g) => {
+                if let GivenStep::Seed { seed } = g {
+                    let _ = writeln!(out, "        __scenario_seed = {seed}u64;");
+                }
+                emit_given_step(out, step_no, g);
+            }
             ParsedScenarioStep::When(w) => {
                 emit_when_step(out, step_no, w, &mut call_counter);
             }
@@ -69,12 +105,25 @@ fn emit_scenario_fn(out: &mut String, idx: usize, sc: &ParsedScenario, seed_over
     out.push_str("    match outcome {\n");
     let _ = writeln!(
         out,
-        "        Ok(()) => __emit_result(\"scenario\", {target_lit}, {label_lit}, {}, true, 1, None, &[]),",
+        "        Ok(()) => __emit_result(\"{kind}\", {target_lit}, {label_lit}, {}, true, 1, None, &[]),",
         sc.line
     );
+    let _ = write!(
+        out,
+        "        Err(err) => {{ let __w = vec![(\"seed\".to_string(), __scenario_seed.to_string())",
+    );
+    if let Some(example) = example {
+        for (name, value) in &example.inputs {
+            let _ = write!(
+                out,
+                ", ({:?}.to_string(), {value:?}.to_string())",
+                format!("input:{name}")
+            );
+        }
+    }
     let _ = writeln!(
         out,
-        "        Err(err) => {{ let __w = vec![(\"seed\".to_string(), __scenario_seed.to_string())]; __emit_result(\"scenario\", {target_lit}, {label_lit}, {}, false, 1, Some(&err), &__w); }}",
+        "]; __emit_result(\"{kind}\", {target_lit}, {label_lit}, {}, false, 1, Some(&err), &__w); }}",
         sc.line
     );
     out.push_str("    }\n}\n");
@@ -210,7 +259,7 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
             } else {
                 let _ = writeln!(
                     out,
-                    "        if {res_var} != ({expected_rust}) {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", {res_var}, {expected_rust})); }}"
+                    "        let __expected_{step_no} = {expected_rust};\n        if {res_var} != __expected_{step_no} {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", {res_var}, __expected_{step_no})); }}"
                 );
             }
         }
