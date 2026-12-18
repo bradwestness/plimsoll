@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-18
+
 ### Added
 - **Verified example apps:** Beacon packs and edits telemetry words with bit-vector contracts. Trendline proves the first out-of-band reading and earliest peak on 32- and 64-bit targets. Greenhouse replays a watering timeline with a pure cooldown policy and stateful clock and database scenarios. CI verifies all example specs.
 - **Bounded Loop Invariants, Fixed Arrays/Slices (`RustType::Seq`), & `forall` Quantifiers (`smt/{seq,quantifiers,loops,loop_scan}.rs`, `analyzer/collect.rs`):**
@@ -20,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Run the pinned VerifiedMark Core, Rust profile, and report fixture checks in
   CI. The conformance test fails when a configured corpus is missing or empty.
+  The VerifiedMark v0.2.2 fixture revision also checks a shared proof, examples,
+  and an off-by-one refutation through the Cargo subcommand.
 - **Crate-aware executable specs:** Plimsoll runs scenarios, fuzzing, and simulations through the Rust crate's module tree, so functions can use sibling modules and crate-root items. Greenhouse now keeps its verified timing policy next to the watering service.
 
 ## [0.2.0] - 2026-12-17
