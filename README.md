@@ -9,11 +9,15 @@
 
 [Website](https://plimsoll.westness.cc) · [Docs.rs](https://docs.rs/plimsoll) · [Wiki](https://github.com/bradwestness/plimsoll/wiki) · [Roadmap](https://github.com/bradwestness/plimsoll/blob/main/ROADMAP.md) · [Changelog](https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md)
 
-**Plimsoll** (`cargo plimsoll`) brings an agent-first, **[VerifiedMark](https://verifiedmark.westness.cc/)** (`*.rs.v.md`) specification, capability-confinement, panic-freedom, and Z3 formal verification workflow to everyday **stable Rust**—implementing [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) and the canonical [Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
+**Plimsoll** (`cargo plimsoll`) brings an agent-first, **[VerifiedMark](https://verifiedmark.westness.cc/)** (`*.rs.v.md`) specification, capability-confinement, panic-freedom, and Z3 formal verification workflow to everyday **stable Rust**. It targets [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) and the canonical [Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
 
 > *"Keep your Cargo above the Plimsoll line."*
 
-Humans author and review concise **`*.rs.v.md`** specifications declaring capabilities, contracts, panic-freedom limits, Mermaid state machines, and executable examples. Implementations live in plain paired **`<module>.rs`** files with **zero runtime dependency on `plimsoll`** (verified implementation files are collapsed in PR diffs via `.gitattributes` `linguist-generated=true`), and Plimsoll's `syn` capability analyzer + **Z3** + native `cargo test` verify every rule mechanically on 100% stable Rust.
+Humans author and review concise **`*.rs.v.md`** specifications declaring capabilities, contracts, panic-freedom limits, Mermaid state machines, and executable examples. Implementations live in plain paired **`<module>.rs`** files with **zero runtime dependency on `plimsoll`** (verified implementation files are collapsed in PR diffs via `.gitattributes` `linguist-generated=true`), and Plimsoll checks supported rules through its `syn` capability analyzer,
+**Z3**, and native execution on stable Rust. Cargo verification runs inline
+examples and named cases, including spec-local file fixtures. The
+[release readiness matrix](https://github.com/bradwestness/verifiedmark/wiki/Reference-Implementations)
+records the exact Core and profile coverage and the remaining conformance cases.
 
 ## Quick Example (`examples/mini-redis`)
 

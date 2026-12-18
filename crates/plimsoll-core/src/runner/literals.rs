@@ -1,6 +1,7 @@
 //! VerifiedMark Core literal, timestamp, duration, and expression sugar helpers for Stage 8.
 
-use std::fmt::Write as _;
+pub(crate) use super::literal_encoding::emit_byte_literal;
+pub use super::literal_encoding::{emit_byte_slice_expr, emit_str_expr};
 
 /// Parses a quoted UTF-8 or byte literal (`"..."`, `'...'`, `b"..."`, `b'...'`) at the start of `input`.
 ///
@@ -136,32 +137,6 @@ pub fn parse_exact_utf8_literal(input: &str) -> Result<String, String> {
         return Err(format!("unexpected trailing tokens '{rest}' after literal"));
     }
     String::from_utf8(bytes).map_err(|_| "literal is not valid UTF-8".to_string())
-}
-
-/// Emits a safe Rust byte-slice expression (`b"...".as_slice()`) for arbitrary bytes.
-pub fn emit_byte_slice_expr(bytes: &[u8]) -> String {
-    let mut out = String::with_capacity(bytes.len() + 16);
-    out.push_str("b\"");
-    for &b in bytes {
-        match b {
-            b'\\' => out.push_str("\\\\"),
-            b'"' => out.push_str("\\\""),
-            b'\n' => out.push_str("\\n"),
-            b'\r' => out.push_str("\\r"),
-            b'\t' => out.push_str("\\t"),
-            0x20..=0x7E => out.push(b as char),
-            _ => {
-                let _ = write!(out, "\\x{b:02x}");
-            }
-        }
-    }
-    out.push_str("\".as_slice()");
-    out
-}
-
-/// Emits a safe Rust string literal expression (`"..."`).
-pub fn emit_str_expr(text: &str) -> String {
-    format!("{text:?}")
 }
 
 /// Validates a VerifiedMark Core duration literal (`<int>(ms|s|m|h)`).

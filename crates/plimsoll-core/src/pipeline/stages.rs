@@ -18,24 +18,22 @@ pub(crate) fn run_exec_stages(
     syn_file: &syn::File,
     rs_src: &str,
     impl_path: &Path,
-    display: &str,
+    spec_path: &Path,
     opts: &VerifyOptions,
     spec_diags: &mut Vec<Diagnostic>,
     counters: &mut RunCounters,
 ) {
     // Stage 8: example tables, stateful scenarios and deterministic fuzzing.
-    if spec
-        .functions
-        .iter()
-        .any(|f| f.examples.is_some() || !f.scenarios.is_empty() || !f.fuzz.is_empty())
-    {
+    if spec.functions.iter().any(|f| {
+        f.examples.is_some() || !f.cases.is_empty() || !f.scenarios.is_empty() || !f.fuzz.is_empty()
+    }) {
         let outcome = crate::runner::run_scenarios_and_fuzz(
             spec,
             module,
             syn_file,
             rs_src,
             Some(impl_path),
-            display,
+            spec_path,
             opts.z3.cache_dir.as_deref(),
             opts.z3.timeout_secs,
             opts.seed_override,
@@ -56,7 +54,7 @@ pub(crate) fn run_exec_stages(
             syn_file,
             rs_src,
             Some(impl_path),
-            display,
+            &spec_path.to_string_lossy(),
             opts.z3.cache_dir.as_deref(),
             opts.z3.timeout_secs,
             opts.seed_override,

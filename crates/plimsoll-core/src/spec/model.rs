@@ -1,6 +1,6 @@
 //! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.2`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
@@ -247,6 +247,9 @@ pub struct SpecCase {
     pub label: String,
     /// Parameter and expected return bindings.
     pub bindings: BTreeMap<String, String>,
+    /// Bindings whose value is literal Markdown fence content.
+    #[serde(skip)]
+    pub fenced_bindings: BTreeSet<String>,
 }
 
 /// Single step in a `#### Scenario:` block.
