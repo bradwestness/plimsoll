@@ -1,7 +1,7 @@
 //! VerifiedMark Core v0.2 parser, report schema, AST schema, MCP oracle, and conformance tests.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use plimsoll_core::manifest::toml_mini::parse_cargo_toml;
 use plimsoll_core::mcp::handle_rpc_request;
@@ -81,79 +81,77 @@ fn rejects_invalid_simulate_headers_prestate_and_core_faults() {
 }
 
 #[test]
-fn sibling_verifiedmark_conformance_corpus_matches_when_present() {
-    let sibling = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../verifiedmark/conformance");
-    if !sibling.join("valid").is_dir() || !sibling.join("invalid").is_dir() {
-        return;
-    }
+fn verifiedmark_conformance_corpus_matches() {
+    let corpus = if let Some(path) = std::env::var_os("VERIFIEDMARK_CONFORMANCE_DIR") {
+        PathBuf::from(path)
+    } else {
+        let sibling =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../verifiedmark/conformance");
+        if !sibling.is_dir() {
+            return;
+        }
+        sibling
+    };
 
-    for entry in fs::read_dir(sibling.join("valid")).expect("read valid") {
-        let path = entry.expect("entry").path();
-        if path.extension().and_then(|s| s.to_str()) == Some("md") {
+    for (directory, expected) in [("valid", true), ("invalid", false), ("profiles/rust", true)] {
+        for path in corpus_fixtures(&corpus.join(directory), "md") {
             let text = fs::read_to_string(&path).expect("read fixture");
-            let res = parse_document(&text, path.to_str());
-            assert!(
-                res.passed(),
-                "valid Core fixture failed ({}): {:?}",
+            let result = parse_document(&text, path.to_str());
+            assert_eq!(
+                result.passed(),
+                expected,
+                "unexpected verdict for {}: {:?}",
                 path.display(),
-                res.diagnostics
+                result.diagnostics
             );
         }
     }
 
-    for entry in fs::read_dir(sibling.join("invalid")).expect("read invalid") {
-        let path = entry.expect("entry").path();
-        if path.extension().and_then(|s| s.to_str()) == Some("md") {
-            let text = fs::read_to_string(&path).expect("read fixture");
-            let res = parse_document(&text, path.to_str());
-            assert!(
-                !res.passed(),
-                "invalid Core fixture unexpectedly passed: {}",
-                path.display()
-            );
-        }
+    let mut report_classes = [false; 2];
+    for path in corpus_fixtures(&corpus.join("reports"), "json") {
+        let name = path
+            .file_name()
+            .and_then(|name| name.to_str())
+            .expect("fixture filename");
+        let expected = if name.starts_with("valid_") {
+            true
+        } else if name.starts_with("invalid_") {
+            false
+        } else {
+            continue;
+        };
+        report_classes[usize::from(expected)] = true;
+        let text = fs::read_to_string(&path).expect("read report JSON");
+        let result = serde_json::from_str::<VerifyReport>(&text)
+            .map_err(|error| error.to_string())
+            .and_then(|report| report.validate().map(|()| report));
+        assert_eq!(
+            result.is_ok(),
+            expected,
+            "unexpected report verdict for {name}: {result:?}"
+        );
     }
+    assert_eq!(
+        report_classes,
+        [true, true],
+        "corpus needs valid and invalid report fixtures"
+    );
+}
 
-    for entry in fs::read_dir(sibling.join("profiles/rust")).expect("read rust profile") {
-        let path = entry.expect("entry").path();
-        if path.extension().and_then(|s| s.to_str()) == Some("md") {
-            let text = fs::read_to_string(&path).expect("read fixture");
-            let res = parse_document(&text, path.to_str());
-            assert!(
-                res.passed(),
-                "Rust profile fixture failed ({}): {:?}",
-                path.display(),
-                res.diagnostics
-            );
-        }
-    }
-
-    let reports_dir = sibling.join("reports");
-    if reports_dir.is_dir() {
-        for entry in fs::read_dir(reports_dir).expect("read reports") {
-            let path = entry.expect("entry").path();
-            if path.extension().and_then(|s| s.to_str()) != Some("json") {
-                continue;
-            }
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
-            let text = fs::read_to_string(&path).expect("read report json");
-            let parsed = serde_json::from_str::<VerifyReport>(&text)
-                .map_err(|e| e.to_string())
-                .and_then(|r| r.validate().map(|()| r));
-            if name.starts_with("valid_") {
-                assert!(
-                    parsed.is_ok(),
-                    "valid report fixture '{name}' failed validation: {:?}",
-                    parsed.err()
-                );
-            } else if name.starts_with("invalid_") {
-                assert!(
-                    parsed.is_err(),
-                    "invalid report fixture '{name}' unexpectedly passed validation"
-                );
-            }
-        }
-    }
+fn corpus_fixtures(directory: &Path, extension: &str) -> Vec<PathBuf> {
+    let entries = fs::read_dir(directory)
+        .unwrap_or_else(|error| panic!("could not read {}: {error}", directory.display()));
+    let mut files: Vec<PathBuf> = entries
+        .map(|entry| entry.expect("directory entry").path())
+        .filter(|path| path.extension().is_some_and(|suffix| suffix == extension))
+        .collect();
+    assert!(
+        !files.is_empty(),
+        "no .{extension} fixtures in {}",
+        directory.display()
+    );
+    files.sort();
+    files
 }
 
 #[test]
