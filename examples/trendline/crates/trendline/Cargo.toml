@@ -1,0 +1,13 @@
+[package]
+name = "trendline"
+description = "Verified analysis of signed reading logs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dev-dependencies]
+plimsoll.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,13 @@
+[package]
+name = "greenhouse"
+description = "Capability-confined watering log and cooldown planner"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+greenhouse-policy = { path = "../greenhouse-policy" }
+
+[lints]
+workspace = true
