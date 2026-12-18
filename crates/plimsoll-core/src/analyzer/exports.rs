@@ -165,10 +165,10 @@ fn extract_params(sig: &Signature) -> Vec<(String, String)> {
         .iter()
         .map(|arg| match arg {
             FnArg::Receiver(r) => {
-                let ty = match (&r.reference, &r.mutability) {
-                    (Some(_), Some(_)) => "&mut self",
-                    (Some(_), None) => "&self",
-                    (None, _) => "self",
+                let ty = match &r.kind {
+                    syn::ReceiverKind::Reference(_, _, Some(_)) => "&mut self",
+                    syn::ReceiverKind::Reference(_, _, None) => "&self",
+                    _ => "self",
                 };
                 ("self".to_string(), ty.to_string())
             }

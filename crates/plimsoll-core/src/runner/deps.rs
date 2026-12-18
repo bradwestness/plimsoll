@@ -293,5 +293,5 @@ fn hash_dep_crate(
         hasher.update(&bytes);
         hasher.update(b"\0");
     }
-    Ok(format!("{:x}", hasher.finalize()))
+    Ok(crate::runner::compile::encode_lower_hex(&hasher.finalize()))
 }

@@ -270,7 +270,7 @@ fn parse_invariant_comment(trimmed: &str) -> Option<String> {
 }
 
 fn collect_trait_impl(imp: &syn::ItemImpl) -> Option<TraitImpl> {
-    let (_, trait_path, _) = imp.trait_.as_ref()?;
+    let (trait_path, _) = imp.trait_.as_ref()?;
     let trait_name = trait_path.segments.last()?.ident.to_string();
     let self_ty = type_to_compact_string(&imp.self_ty);
     let mut methods = BTreeMap::new();
@@ -356,7 +356,7 @@ fn collect_enum_variants(en: &syn::ItemEnum) -> Vec<EnumVariantInfo> {
 }
 
 fn collect_from_impl(imp: &syn::ItemImpl) -> Option<FromImpl> {
-    let (_, trait_path, _) = imp.trait_.as_ref()?;
+    let (trait_path, _) = imp.trait_.as_ref()?;
     let last_seg = trait_path.segments.last()?;
     if last_seg.ident != "From" {
         return None;

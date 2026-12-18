@@ -156,8 +156,12 @@ impl BodyScanner<'_> {
                 self.scan_expr(&m.expr, shadowed)?;
                 for arm in &m.arms {
                     let mut arm_shadow = shadowed.clone();
-                    collect_pat_idents(&arm.pat, &mut arm_shadow);
-                    if let Some((_, g)) = &arm.guard {
+                    let (inner_pat, guard) = match &arm.pat {
+                        Pat::Guard(pg) => (&*pg.pat, Some(&*pg.guard)),
+                        other => (other, None),
+                    };
+                    collect_pat_idents(inner_pat, &mut arm_shadow);
+                    if let Some(g) = guard {
                         self.scan_expr(g, &arm_shadow)?;
                     }
                     self.scan_expr(&arm.body, &arm_shadow)?;
@@ -269,6 +273,7 @@ fn collect_pat_idents(pat: &Pat, out: &mut BTreeSet<String>) {
                 collect_pat_idents(sub, out);
             }
         }
+        Pat::Guard(pg) => collect_pat_idents(&pg.pat, out),
         Pat::Type(pt) => collect_pat_idents(&pt.pat, out),
         Pat::Reference(pr) => collect_pat_idents(&pr.pat, out),
         Pat::Tuple(pt) => pt.elems.iter().for_each(|p| collect_pat_idents(p, out)),

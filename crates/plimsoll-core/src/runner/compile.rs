@@ -98,7 +98,7 @@ fn ensure_sim_rlib(
     hasher.update(std::env::consts::ARCH.as_bytes());
     hasher.update(b"\n");
     hasher.update(EMBEDDED_PLIMSOLL_SIM_LIB.as_bytes());
-    let digest = format!("{:x}", hasher.finalize());
+    let digest = encode_lower_hex(&hasher.finalize());
     let short = &digest[..16];
 
     let dest_dir = match cache_dir {
@@ -350,4 +350,13 @@ fn truncate_stderr(bytes: &[u8]) -> String {
         }
         format!("{}...(truncated)", &trimmed[..end])
     }
+}
+
+pub(crate) fn encode_lower_hex(bytes: &[u8]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for &byte in bytes {
+        let _ = write!(&mut out, "{byte:02x}");
+    }
+    out
 }
