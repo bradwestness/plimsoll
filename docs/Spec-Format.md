@@ -46,6 +46,15 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 
 Beacon uses `bv` for bit packing and shift checks. Trendline uses `portable` and inductive `// @invariant:` comments to prove `usize` index contracts for both 32- and 64-bit targets. See [[Example Apps|Examples]].
 
+## Example tables
+
+`cargo plimsoll verify` runs table rows against the checked Rust artifact
+after proof. Cells bind to argument names and use literals, native enum and
+record constructors, and declared constants. A failing row reports its
+inputs and replay seed at the `scenario` gate. Continue using
+`plimsoll::spec_tests!` when the same examples should also run under
+`cargo test`.
+
 ## Stateful Scenarios (`#### Scenario:`) & Seeded Fuzzing (`#### Fuzz`)
 
 `cargo plimsoll verify` automatically compiles and executes Stage 8 checks after capability, export, and Z3 proof stages:

@@ -346,3 +346,92 @@ pub fn value() -> u8 { 42 }
             .any(|diag| diag.message.contains("conditional Rust items"))
     );
 }
+
+#[test]
+fn checks_table_rows_after_proof_with_the_declared_seed() {
+    let fixture = TempDir::new().expect("temp dir");
+    let root = fixture.path();
+    write(
+        root,
+        "limit.rs",
+        "pub fn within_limit(value: i64) -> bool { value <= 7 }",
+    );
+    let markdown = r#"# Limit
+
+## Permissions
+- Only: `pure`
+
+## Behavior
+
+### `within_limit(value: i64) -> bool`
+
+- Returns `result == (value <= 7)`
+
+| seed | value | returns |
+| --- | --- | --- |
+| 524 | 7 | true |
+"#;
+    write(root, "limit.rs.v.md", markdown);
+    let valid = verify(root, "limit.rs.v.md");
+    assert!(valid.passed, "{:?}", valid.diagnostics);
+    assert_eq!(valid.summary.examples_checked, 1);
+
+    write(
+        root,
+        "limit.rs.v.md",
+        &markdown.replace("| 524 | 7 | true |", "| 524 | 7 | false |"),
+    );
+    let invalid = verify(root, "limit.rs.v.md");
+    assert!(!invalid.passed);
+    assert_eq!(invalid.stage, "scenario");
+    assert_eq!(invalid.summary.proofs_proved, 1);
+    assert_eq!(invalid.summary.examples_checked, 0);
+    let witness = invalid.diagnostics[0].witness.as_ref().expect("witness");
+    assert_eq!(witness.kind.as_deref(), Some("example"));
+    assert_eq!(witness.seed, Some(524));
+    assert_eq!(
+        witness.inputs.as_ref().expect("concrete inputs")["value"],
+        "7"
+    );
+}
+
+#[test]
+fn rejects_local_import_if_its_examples_refute_the_verified_spec() {
+    let fixture = TempDir::new().expect("temp dir");
+    let root = fixture.path();
+    write(
+        root,
+        "Cargo.toml",
+        "[package]\nname = \"limits\"\nversion = \"0.0.0\"\nedition = \"2024\"\n[lib]\npath = \"consumer.rs\"\n",
+    );
+    write(
+        root,
+        "consumer.rs",
+        "mod limit; pub fn ready() -> bool { true }",
+    );
+    write(
+        root,
+        "limit.rs",
+        "pub fn within_limit(value: i64) -> bool { value <= 7 }",
+    );
+    write(
+        root,
+        "limit.rs.v.md",
+        "# limit\n## Permissions\n- Only: `pure`\n## Behavior\n### `within_limit(value: i64) -> bool`\n- Returns `result == (value <= 7)`\n\n| value | returns |\n| --- | --- |\n| 7 | false |\n",
+    );
+    write(
+        root,
+        "consumer.rs.v.md",
+        "# consumer\n## Permissions\n- Only: `pure`\n## Imports\n- `limit.rs.v.md` (allow: `pure`)\n## Behavior\n### `ready() -> bool`\n- Returns `result == true`\n",
+    );
+    let report = verify(root, "consumer.rs.v.md");
+    assert!(!report.passed);
+    assert_eq!(report.stage, "dependencies");
+    assert!(
+        report.diagnostics[0]
+            .message
+            .contains("example row 1 failed"),
+        "{:?}",
+        report.diagnostics
+    );
+}

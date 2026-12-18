@@ -217,7 +217,16 @@ fn coerce_arg_expr(raw: &str, param_ty: &str) -> Result<String, String> {
             }
         };
     }
-    translate_core_expr_to_rust(trimmed)
+    let rust = translate_core_expr_to_rust(trimmed)?;
+    if trimmed.starts_with('[') && syn::parse_str::<syn::ExprArray>(&rust).is_ok() {
+        if param_ty.starts_with("&[") {
+            return Ok(format!("&{rust}"));
+        }
+        if param_ty.starts_with("Vec<") {
+            return Ok(format!("::std::vec::Vec::from({rust})"));
+        }
+    }
+    Ok(rust)
 }
 
 fn split_call_args(raw: &str) -> Result<Vec<String>, String> {

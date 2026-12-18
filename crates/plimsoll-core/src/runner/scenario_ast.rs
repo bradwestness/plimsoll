@@ -355,7 +355,10 @@ fn parse_given_http(rest: &str) -> Result<GivenStep, String> {
     })
 }
 
-fn parse_then(expr: &str, last_call_return_ty: Option<&str>) -> Result<ThenStep, String> {
+pub(crate) fn parse_then(
+    expr: &str,
+    last_call_return_ty: Option<&str>,
+) -> Result<ThenStep, String> {
     if let Some(rest) = expr.strip_prefix("returns") {
         let Some(ret_ty) = last_call_return_ty else {
             return Err(

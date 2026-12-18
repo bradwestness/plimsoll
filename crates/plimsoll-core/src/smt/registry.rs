@@ -3,18 +3,17 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use crate::PlimsollError;
 use crate::analyzer::exports::FromImpl;
 use crate::analyzer::{ParsedModule, check_capabilities, check_exports, collect_module};
 use crate::manifest::bindings::is_interface_bound_by_ancestors;
 use crate::manifest::{compose_with_ancestors, find_crate_root, resolve_local_path_deps};
-use crate::pipeline::{VerifyOptions, companion_impl_path};
+use crate::pipeline::stages::{run_exec_stages, run_proof_stage};
+use crate::pipeline::{RunCounters, VerifyOptions, companion_impl_path};
 use crate::smt::imports::{
     build_interface_entry, collect_local_type_names, collect_module_refs, copy_named_type,
     register_qualified_types, register_short_types, resolve_module_spec_path,
 };
-use crate::smt::verify::{parse_int_constant, verify_function_with_scope};
-use crate::smt::verify_state_machine;
+use crate::smt::verify::parse_int_constant;
 use crate::spec::{DocumentKind, SpecDocument, SpecFunction, parse_document};
 
 /// Summary of a verified pure (or checked) Plimsoll module cached in [`VerifiedRegistry`].
@@ -343,12 +342,38 @@ impl VerifiedRegistry {
 
         let dep_scope = self.build_imported_scope(dep_spec_path, &syn_file, opts)?;
         let merged_module = dep_scope.merge_types_into(&module);
-        let proved_fns =
-            match prove_dependency_functions(&spec, &merged_module, &dep_scope, &display, opts) {
-                Ok(Ok(fns)) => fns,
-                Ok(Err(reason)) => return Ok(Err(reason)),
-                Err(e) => return Ok(Err(e.to_string())),
-            };
+        let mut diagnostics = Vec::new();
+        let mut counters = RunCounters::default();
+        let opts = VerifyOptions {
+            function_filter: None,
+            ..opts.clone()
+        };
+        let proved_fns = run_proof_stage(
+            &spec,
+            &merged_module,
+            &dep_scope,
+            &display,
+            &opts,
+            &mut diagnostics,
+            &mut counters.summary,
+        )
+        .map_err(|e| e.to_string())?;
+        if diagnostics.is_empty() && !opts.check_only {
+            run_exec_stages(
+                &spec,
+                &merged_module,
+                &syn_file,
+                &rs_src,
+                &impl_path,
+                &display,
+                &opts,
+                &mut diagnostics,
+                &mut counters,
+            );
+        }
+        if let Some(first) = diagnostics.first() {
+            return Ok(Err(first.message.clone()));
+        }
 
         let mut constants = module.consts.clone();
         for c in &spec.constants {
@@ -367,68 +392,6 @@ impl VerifiedRegistry {
             proved_fns,
         }))
     }
-}
-
-fn prove_dependency_functions(
-    spec: &SpecDocument,
-    merged_module: &ParsedModule,
-    dep_scope: &ImportedScope,
-    display: &str,
-    opts: &VerifyOptions,
-) -> Result<Result<BTreeSet<String>, String>, PlimsollError> {
-    let mut proved = BTreeSet::new();
-    let fsm_targets: BTreeSet<&str> = spec
-        .state_machines
-        .iter()
-        .filter_map(|sm| sm.target_method.as_deref())
-        .collect();
-
-    for spec_fn in &spec.functions {
-        let has_exec_only = spec_fn.contracts.is_empty()
-            && (!spec_fn.scenarios.is_empty()
-                || !spec_fn.fuzz.is_empty()
-                || !spec_fn.simulate.is_empty());
-        if has_exec_only {
-            continue;
-        }
-        if fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty() {
-            continue;
-        }
-        if let Some(impl_fn) = merged_module.find_fn_or_trait_method(&spec_fn.name) {
-            if !opts.check_only {
-                let outcome = verify_function_with_scope(
-                    spec_fn,
-                    impl_fn,
-                    spec,
-                    merged_module,
-                    dep_scope,
-                    display,
-                    &opts.z3,
-                )?;
-                if !outcome.proved {
-                    let msg = outcome
-                        .diagnostics
-                        .first()
-                        .map_or_else(|| "proof failed".to_string(), |d| d.message.clone());
-                    return Ok(Err(msg));
-                }
-            }
-            proved.insert(spec_fn.name.clone());
-        }
-    }
-
-    for fsm in &spec.state_machines {
-        if !opts.check_only {
-            let (diags, _) = verify_state_machine(fsm, spec, merged_module, display, &opts.z3)?;
-            if let Some(first) = diags.first() {
-                return Ok(Err(first.message.clone()));
-            }
-        }
-        if let Some(target) = &fsm.target_method {
-            proved.insert(target.clone());
-        }
-    }
-    Ok(Ok(proved))
 }
 
 fn register_entry_metadata(mod_key: &str, entry: &VerifiedModuleEntry, scope: &mut ImportedScope) {

@@ -20,6 +20,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Execute inline example tables in the Cargo-aware runner after proof. The
+  count reflects passing rows, and a mismatched row reports its inputs and
+  seed at the scenario gate. Scope local dependency eligibility to specs whose
+  executable checks also pass.
+
 - Run the pinned VerifiedMark Core, Rust profile, and report fixture checks in
   CI. The conformance test fails when a configured corpus is missing or empty.
   The VerifiedMark v0.2.2 fixture revision also checks a shared proof, examples,
