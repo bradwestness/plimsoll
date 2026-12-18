@@ -82,6 +82,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
+name = "beacon"
+version = "0.2.0"
+dependencies = [
+ "plimsoll",
+]
+
+[[package]]
 name = "bitflags"
 version = "2.13.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -320,6 +327,20 @@ dependencies = [
  "libc",
  "r-efi",
  "wasm-bindgen",
+]
+
+[[package]]
+name = "greenhouse"
+version = "0.2.0"
+dependencies = [
+ "greenhouse-policy",
+]
+
+[[package]]
+name = "greenhouse-policy"
+version = "0.2.0"
+dependencies = [
+ "plimsoll",
 ]
 
 [[package]]
@@ -759,6 +780,13 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "trendline"
+version = "0.2.0"
+dependencies = [
+ "plimsoll",
 ]
 
 [[package]]

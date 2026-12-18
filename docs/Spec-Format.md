@@ -44,6 +44,8 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 - `- Panic: forbid | allow` (default `forbid`: proves `.unwrap()`, `.expect()`, `.clamp(lo, hi)`, indexing, div/rem-by-zero, shift bounds, and `panic!()` unreachable)
 - `- Pointer width: 64 | 32 | portable`
 
+Beacon uses `bv` for bit packing and shift checks. Trendline uses `portable` and inductive `// @invariant:` comments to prove `usize` index contracts for both 32- and 64-bit targets. See [[Example Apps|Examples]].
+
 ## Stateful Scenarios (`#### Scenario:`) & Seeded Fuzzing (`#### Fuzz`)
 
 `cargo plimsoll verify` automatically compiles and executes Stage 8 checks after capability, export, and Z3 proof stages:
@@ -51,6 +53,8 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 - **`#### Scenario: <label>`:** Executes multi-step `- Given` / `- When` / `- Then` scenarios against an isolated deterministic `plimsoll::sim::SimHost` (`db`, `fs`, `http` stubs & timeouts, `clock = "<rfc3339-utc>"`, `seed`, `advance_clock(<duration>)`, and per-`When` `returns`/`stdout` assertions). Functions may either accept `&mut SimHost` directly or inject a zero-dependency local host `pub trait` whose required methods match `SimHost`.
 - **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
 - **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage = "simulate"`.
+
+Plimsoll currently compiles scenario and fuzz target modules in isolation and links self-contained local Cargo path dependencies. Greenhouse places its pure cooldown policy in such a dependency so the scenario harness can use it. Export signatures in specs omit reference lifetimes, even when the Rust implementation returns a static string.
 
 ## Monotonic Manifests (`_crate.rs.v.md` / `_mod.rs.v.md`) & `## Dependencies`
 

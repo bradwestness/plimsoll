@@ -50,5 +50,5 @@ jobs:
       - name: Unit & integration tests
         run: cargo test --workspace --all-features
 
-      - name: Self-verify Plimsoll specs and examples (mini-redis, harbor)
-        run: cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples/mini-redis examples/harbor
+      - name: Verify Plimsoll specs and example apps
+        run: cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples

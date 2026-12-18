@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- **Verified example apps:** Beacon packs and edits telemetry words with bit-vector contracts. Trendline proves the first out-of-band reading and earliest peak on 32- and 64-bit targets. Greenhouse replays a watering timeline with a pure cooldown policy and stateful clock and database scenarios. CI verifies all example specs.
 - **Bounded Loop Invariants, Fixed Arrays/Slices (`RustType::Seq`), & `forall` Quantifiers (`smt/{seq,quantifiers,loops,loop_scan}.rs`, `analyzer/collect.rs`):**
   - Added `RustType::Seq` supporting scalar fixed-size arrays (`[T; N]` with literal or module-`const` length), slices (`&[T]`), and `Vec<T>` (`bool` and integer elements), plus `Type::Array` formatting in `type_to_compact_string`, array literals, bounds-checked indexing (`arr[i]` / `arr[..]`), and `.len()` / `.is_empty()` / `.as_slice()`. Byte slices (`&[u8]` / `Vec<u8>` / `bytes`) remain `RustType::Bytes` (`(Seq (_ BitVec 8))`) for backwards compatibility.
   - Added `forall(i, lo, hi, body)` quantifier lowering (quantifier-free conjunction expansion for static spans `<= 16`, fresh-variable SMT `forall` for symbolic/larger bounds with captured inner soundness obligations closed under `forall`) and `load(seq, i)` contract primitive (plus `load(bytes, i)` and `load_u8` on `[u8; N]`).
