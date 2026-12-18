@@ -54,7 +54,11 @@ Beacon uses `bv` for bit packing and shift checks. Trendline uses `portable` and
 - **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
 - **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage = "simulate"`.
 
-Plimsoll currently compiles scenario and fuzz target modules in isolation and links self-contained local Cargo path dependencies. Greenhouse places its pure cooldown policy in such a dependency so the scenario harness can use it. Export signatures in specs omit reference lifetimes, even when the Rust implementation returns a static string.
+Scenarios, fuzzing, and simulations can resolve `crate::` and `super::` through a Cargo library or binary's declared module tree, including from private modules. Plimsoll checks the crate sources against the executable spec's permissions before running them. It uses Cargo metadata for the target, edition, and package-local default features, and links self-contained local path dependencies with their defaults.
+
+Crate-aware execution reports a diagnostic for build scripts, registry dependencies, conditional or ambiguous declarations of the paired module, and macros whose effects the runner cannot inspect. Self-contained Rust 2024 modules can still use the standalone harness, as can loose source/spec pairs.
+
+Export signatures in specs omit reference lifetimes, even when the Rust implementation returns a static string.
 
 ## Monotonic Manifests (`_crate.rs.v.md` / `_mod.rs.v.md`) & `## Dependencies`
 

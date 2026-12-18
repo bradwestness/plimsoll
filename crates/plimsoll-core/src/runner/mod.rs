@@ -1,13 +1,18 @@
 //! Stage 8 (`scenario`) execution driver for VerifiedMark `#### Scenario:` and `#### Fuzz` blocks.
 
+mod cargo_context;
 pub mod codegen;
 pub mod compile;
+mod crate_context;
+mod crate_overlay;
 pub mod deps;
 pub mod fuzz_ast;
 pub mod literals;
+mod macro_inputs;
 pub mod prelude;
 pub mod scenario_ast;
 pub mod scenario_call;
+mod scope_audit;
 pub mod sim_runtime;
 pub mod simulate_ast;
 pub mod simulate_codegen;
@@ -19,7 +24,7 @@ use serde::Deserialize;
 
 use crate::analyzer::ParsedModule;
 use crate::runner::codegen::generate_harness;
-use crate::runner::compile::compile_and_run_harness;
+use crate::runner::compile::run_harness;
 use crate::runner::fuzz_ast::parse_fuzz_block;
 use crate::runner::scenario_ast::parse_scenario;
 use crate::runner::sim_runtime::discover_host_traits;
@@ -118,13 +123,14 @@ pub fn run_scenarios_and_fuzz(
         generate_harness(&parsed_scenarios, &parsed_fuzz, &host_traits, seed_override);
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run = match compile_and_run_harness(
+    let run = match run_harness(
         rs_src,
         impl_path,
         has_no_std,
         &harness_src,
         cache_dir,
         timeout_secs,
+        Some(spec),
     ) {
         Ok(r) => r,
         Err(msg) => {
@@ -279,13 +285,14 @@ pub fn run_simulate(
     let harness_src = generate_simulate_harness(&parsed_sims, &host_traits);
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run = match compile_and_run_harness(
+    let run = match run_harness(
         rs_src,
         impl_path,
         has_no_std,
         &harness_src,
         cache_dir,
         timeout_secs,
+        Some(spec),
     ) {
         Ok(r) => r,
         Err(msg) => {

@@ -9,8 +9,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use sha2::{Digest, Sha256};
 use walkdir::WalkDir;
 
+use super::cargo_context;
+use super::compile::attach_local_deps;
 use crate::manifest::toml_mini::parse_cargo_toml;
-use crate::manifest::{find_crate_root, resolve_crate_edition, resolve_local_path_deps};
+use crate::manifest::{find_crate_root, resolve_local_path_deps};
 
 static DEP_TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
@@ -121,13 +123,13 @@ impl DepBuildState<'_> {
             }
         }
 
-        let lib_rs = info
-            .lib_path
-            .as_deref()
-            .map_or_else(|| dep_dir.join("src/lib.rs"), |p| dep_dir.join(p));
-        if !lib_rs.is_file() {
+        let Some(package) = cargo_context::read(dep_dir)? else {
             return Ok(None);
-        }
+        };
+        let Some(lib) = package.targets.iter().find(|target| target.is_library()) else {
+            return Ok(None);
+        };
+        let features = package.default_features(lib)?;
 
         let mut compiled_subs = Vec::new();
         for (sub_alias, sub_dir) in sub_path_deps {
@@ -143,22 +145,31 @@ impl DepBuildState<'_> {
             });
         }
 
-        let crate_name = info
-            .lib_name
-            .or_else(|| info.package_name.map(|n| n.replace('-', "_")))
-            .unwrap_or_else(|| "plimsoll_dep".to_string());
-        let edition = resolve_crate_edition(dep_dir);
+        let crate_name = lib.crate_name();
+        let mut compiler = Command::new(self.rustc);
+        compiler
+            .arg(format!("--edition={}", lib.edition))
+            .arg("--crate-type=rlib")
+            .arg(format!("--crate-name={crate_name}"));
+        package.set_env(&mut compiler, lib);
+        for feature in features {
+            compiler.arg("--cfg").arg(format!("feature={feature:?}"));
+        }
+        attach_local_deps(&mut compiler, &compiled_subs);
+        let source_arg = lib
+            .src_path
+            .strip_prefix(&package.workspace)
+            .unwrap_or(&lib.src_path);
+        compiler.current_dir(&package.workspace).arg(source_arg);
 
-        let digest = hash_dep_crate(
-            self.rustc_ver,
-            &crate_name,
-            &edition,
-            dep_dir,
-            &compiled_subs,
-        )?;
+        let (digest, cacheable) = hash_dep_crate(self.rustc_ver, &compiler, &lib.src_path)?;
+        let cacheable = cacheable
+            && !compiled_subs
+                .iter()
+                .any(|dep| dep.rlib_path.starts_with(self.work_dir));
         let short = &digest[..16];
 
-        let dest_dir = match self.cache_dir {
+        let dest_dir = match self.cache_dir.filter(|_| cacheable) {
             Some(dir) => {
                 let out_dir = dir.join("deps");
                 std::fs::create_dir_all(&out_dir)
@@ -168,130 +179,131 @@ impl DepBuildState<'_> {
             None => self.work_dir.to_path_buf(),
         };
 
-        let final_rlib = dest_dir.join(format!("lib{crate_name}_{short}.rlib"));
+        let final_rlib = dest_dir.join(format!("lib{crate_name}-{short}.rlib"));
         if final_rlib.is_file() {
             return Ok(Some((digest, final_rlib)));
         }
 
-        self.invoke_rustc_for_dep(
-            &crate_name,
-            &edition,
-            &lib_rs,
-            &compiled_subs,
-            &dest_dir,
-            short,
-            &final_rlib,
-        )?;
+        invoke_rustc_for_dep(compiler, &crate_name, &dest_dir, short, &final_rlib)?;
         Ok(Some((digest, final_rlib)))
     }
+}
 
-    #[allow(clippy::too_many_arguments)]
-    fn invoke_rustc_for_dep(
-        &self,
-        crate_name: &str,
-        edition: &str,
-        lib_rs: &Path,
-        compiled_subs: &[CompiledDep],
-        dest_dir: &Path,
-        short: &str,
-        final_rlib: &Path,
-    ) -> Result<(), String> {
-        let seq = DEP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
-        let pid = std::process::id();
-        let tmp_rlib = dest_dir.join(format!("lib{crate_name}_{short}.{pid}.{seq}.tmp"));
+fn invoke_rustc_for_dep(
+    mut compiler: Command,
+    crate_name: &str,
+    dest_dir: &Path,
+    short: &str,
+    final_rlib: &Path,
+) -> Result<(), String> {
+    let seq = DEP_TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let pid = std::process::id();
+    let tmp_rlib = dest_dir.join(format!("lib{crate_name}_{short}.{pid}.{seq}.tmp"));
 
-        let mut cmd = Command::new(self.rustc);
-        cmd.arg(format!("--edition={edition}"))
-            .arg("--crate-type=rlib")
-            .arg(format!("--crate-name={crate_name}"))
-            .arg("-O");
-        let mut dep_dirs = BTreeSet::new();
-        for sub in compiled_subs {
-            let mut ext = OsString::from(&sub.alias);
-            ext.push("=");
-            ext.push(&sub.rlib_path);
-            cmd.arg("--extern").arg(ext);
-            if let Some(parent) = sub.rlib_path.parent() {
-                dep_dirs.insert(parent.to_path_buf());
-            }
-        }
-        for dir in dep_dirs {
-            let mut l_arg = OsString::from("dependency=");
-            l_arg.push(&dir);
-            cmd.arg("-L").arg(l_arg);
-        }
+    let out = compiler
+        .arg("-o")
+        .arg(&tmp_rlib)
+        .output()
+        .map_err(|e| format!("failed to compile local dependency '{crate_name}': {e}"))?;
+    if !out.status.success() {
+        let _ = std::fs::remove_file(&tmp_rlib);
+        return Err(format!(
+            "failed to compile local dependency '{crate_name}':\n{}",
+            String::from_utf8_lossy(&out.stderr).trim()
+        ));
+    }
 
-        let out = cmd
-            .arg(lib_rs)
-            .arg("-o")
-            .arg(&tmp_rlib)
-            .output()
-            .map_err(|e| format!("failed to compile local dependency '{crate_name}': {e}"))?;
-        if !out.status.success() {
-            let _ = std::fs::remove_file(&tmp_rlib);
+    if let Err(err) = std::fs::rename(&tmp_rlib, final_rlib) {
+        let _ = std::fs::remove_file(&tmp_rlib);
+        if !final_rlib.is_file() {
             return Err(format!(
-                "failed to compile local dependency '{crate_name}':\n{}",
-                String::from_utf8_lossy(&out.stderr).trim()
+                "failed to install cached dependency rlib '{crate_name}': {err}"
             ));
         }
-
-        if let Err(err) = std::fs::rename(&tmp_rlib, final_rlib) {
-            let _ = std::fs::remove_file(&tmp_rlib);
-            if !final_rlib.is_file() {
-                return Err(format!(
-                    "failed to install cached dependency rlib '{crate_name}': {err}"
-                ));
-            }
-        }
-        Ok(())
     }
+    Ok(())
 }
 
 fn hash_dep_crate(
     rustc_ver: &str,
-    crate_name: &str,
-    edition: &str,
-    dep_dir: &Path,
-    subs: &[CompiledDep],
-) -> Result<String, String> {
+    compiler: &Command,
+    source: &Path,
+) -> Result<(String, bool), String> {
     let mut hasher = Sha256::new();
     hasher.update(rustc_ver.as_bytes());
     hasher.update(b"\n");
+    if let Some(dir) = compiler.get_current_dir() {
+        hasher.update(dir.as_os_str().as_encoded_bytes());
+        hasher.update(b"\0");
+    }
     hasher.update(std::env::consts::OS.as_bytes());
     hasher.update(b"/");
     hasher.update(std::env::consts::ARCH.as_bytes());
     hasher.update(b"\n");
-    hasher.update(crate_name.as_bytes());
-    hasher.update(b"\n");
-    hasher.update(edition.as_bytes());
-    hasher.update(b"\n");
-    for sub in subs {
-        hasher.update(sub.alias.as_bytes());
-        hasher.update(b"=");
-        hasher.update(sub.rlib_path.to_string_lossy().as_bytes());
-        hasher.update(b"\n");
+    // These arguments and overrides contain the dependency artifacts, package-local default
+    // features, and effective Cargo metadata, including values inherited from a workspace.
+    for arg in compiler.get_args() {
+        hasher.update(arg.as_encoded_bytes());
+        hasher.update(b"\0");
+    }
+    let env: BTreeMap<_, _> = compiler.get_envs().collect();
+    for (key, value) in env {
+        hasher.update(key.as_encoded_bytes());
+        hasher.update(b"\0");
+        if let Some(value) = value {
+            hasher.update(value.as_encoded_bytes());
+        }
+        hasher.update(b"\0");
     }
 
-    let src_dir = dep_dir.join("src");
-    let mut rs_files = Vec::new();
-    if src_dir.is_dir() {
-        for entry in WalkDir::new(&src_dir).into_iter().flatten() {
-            if entry.file_type().is_file()
-                && entry.path().extension().is_some_and(|ext| ext == "rs")
-            {
-                rs_files.push(entry.into_path());
+    let src_dir = source
+        .parent()
+        .ok_or("dependency source has no parent directory")?;
+    let sources = WalkDir::new(src_dir)
+        .sort_by_file_name()
+        .into_iter()
+        .filter_entry(|entry| {
+            entry.depth() != 1
+                || !matches!(
+                    entry.file_name().to_str(),
+                    Some("target" | ".git" | ".plimsoll-cache")
+                )
+        });
+    let mut cacheable = true;
+    for entry in sources {
+        let entry = entry.map_err(|e| format!("failed to scan dependency source: {e}"))?;
+        let file = entry.path();
+        if file == source || (file.extension().is_some_and(|ext| ext == "rs") && file.is_file()) {
+            hasher.update(file.as_os_str().as_encoded_bytes());
+            hasher.update(b"\0");
+            let bytes = std::fs::read(file)
+                .map_err(|e| format!("failed to read '{}' for hashing: {e}", file.display()))?;
+            if cacheable {
+                cacheable = std::str::from_utf8(&bytes)
+                    .ok()
+                    .and_then(|text| text.parse::<proc_macro2::TokenStream>().ok())
+                    .is_some_and(|tokens| !uses_extra_compiler_inputs(tokens));
             }
+            hasher.update(&bytes);
+            hasher.update(b"\0");
         }
     }
-    rs_files.sort();
-    for file in rs_files {
-        let rel = file.strip_prefix(dep_dir).unwrap_or(&file);
-        hasher.update(rel.to_string_lossy().as_bytes());
-        hasher.update(b"\0");
-        let bytes = std::fs::read(&file)
-            .map_err(|e| format!("failed to read '{}' for hashing: {e}", file.display()))?;
-        hasher.update(&bytes);
-        hasher.update(b"\0");
-    }
-    Ok(crate::runner::compile::encode_lower_hex(&hasher.finalize()))
+    Ok((
+        crate::runner::compile::encode_lower_hex(&hasher.finalize()),
+        cacheable,
+    ))
+}
+
+fn uses_extra_compiler_inputs(tokens: proc_macro2::TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+    // These tokens can read files or environment outside the Rust source fingerprint. Recompile
+    // such dependencies instead of assuming that only their .rs files can affect their output.
+    tokens.into_iter().any(|token| match token {
+        TokenTree::Group(group) => uses_extra_compiler_inputs(group.stream()),
+        TokenTree::Ident(ident) => matches!(
+            ident.to_string().as_str(),
+            "include" | "include_str" | "include_bytes" | "env" | "option_env" | "path"
+        ),
+        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+    })
 }

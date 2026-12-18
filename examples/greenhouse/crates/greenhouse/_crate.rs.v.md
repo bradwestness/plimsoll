@@ -10,5 +10,4 @@ The watering service can read the clock and maintain a database of watering time
 - Panic: forbid
 
 ## Dependencies
-- Only: `greenhouse-policy`
-- `greenhouse-policy`: `pure`
+- Only: `none`

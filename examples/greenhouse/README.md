@@ -20,9 +20,9 @@ EOF
 60000 herbs recorded
 ```
 
-The [`watering.rs.v.md`](crates/greenhouse/src/watering.rs.v.md) scenarios run the service against a virtual database and clock to check idempotency within the cooldown, independent zones, corrupt records, and clock rollback. The service's dependency manifest audits [`greenhouse-policy`](crates/greenhouse-policy/_crate.rs.v.md) as pure. Its [`timing.rs.v.md`](crates/greenhouse-policy/src/timing.rs.v.md) contract proves the exact cooldown boundary and checks subtraction across the signed timestamp range.
+The [`watering.rs.v.md`](crates/greenhouse/src/watering.rs.v.md) scenarios run the service against a virtual database and clock to check repeated requests within the cooldown, independent zones, corrupt records, and clock rollback. The service calls its pure `crate::timing` sibling. Its [`timing.rs.v.md`](crates/greenhouse/src/timing.rs.v.md) contract proves the exact cooldown boundary and checks subtraction across the signed timestamp range.
 
 ```sh
-cargo test -p greenhouse -p greenhouse-policy
+cargo test -p greenhouse
 cargo run -p cargo-plimsoll -- plimsoll verify examples/greenhouse
 ```

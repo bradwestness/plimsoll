@@ -333,13 +333,6 @@ dependencies = [
 name = "greenhouse"
 version = "0.2.0"
 dependencies = [
- "greenhouse-policy",
-]
-
-[[package]]
-name = "greenhouse-policy"
-version = "0.2.0"
-dependencies = [
  "plimsoll",
 ]
 

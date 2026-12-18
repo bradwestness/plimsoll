@@ -2,6 +2,9 @@
 
 Cooldown arithmetic for the watering service.
 
+## Permissions
+- Only: `pure`
+
 ## Behavior
 
 ### `cooldown_elapsed(now_ms: i64, last_ms: i64, interval_ms: i64) -> bool`

@@ -69,7 +69,7 @@ pub fn validate_bulk_len(declared_len: i64) -> Option<u64> {
 | **`examples/harbor`** | Full-stack 3-crate **Harbor Checkout** reference application where every crate uses Plimsoll: `#![no_std]` `harbor-core` (`## Interface`/`## Bindings` trait subtyping, payload `enum`s, `?`/`From`, `## Invariants`, 6-state FSM, `&[u8]`/`&str`, `#### Fuzz`), `harbor-service` (capability-trait-injected `#### Scenario:` & 40-seed `#### Simulate`), and `harbor-server` (crate `## Dependencies` audit, cross-crate Z3-proved HTTP router, and loopback HTTP/1.1 tests). |
 | [**Beacon**](examples/beacon) | Encode, inspect, and edit packed telemetry words. Exercises bit-vector contracts, shift bounds, and exhaustive round-trips. |
 | [**Trendline**](examples/trendline) | Find the first out-of-band reading and earliest peak in a log. Exercises portable pointer widths, inductive slice loops, and seeded buffer fuzzing. |
-| [**Greenhouse**](examples/greenhouse) | Replay a watering log and enforce per-zone cooldowns. Exercises a pure audited dependency, injected clock and database capabilities, and stateful scenarios. |
+| [**Greenhouse**](examples/greenhouse) | Replay a watering log and enforce per-zone cooldowns. Exercises sibling-module calls to a pure policy, injected clock and database capabilities, and stateful scenarios. |
 
 ## Quick Start
 
