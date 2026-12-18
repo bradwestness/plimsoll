@@ -356,7 +356,7 @@ fn checks_table_rows_after_proof_with_the_declared_seed() {
         "limit.rs",
         "pub fn within_limit(value: i64) -> bool { value <= 7 }",
     );
-    let markdown = r#"# Limit
+    let markdown = r"# Limit
 
 ## Permissions
 - Only: `pure`
@@ -370,7 +370,7 @@ fn checks_table_rows_after_proof_with_the_declared_seed() {
 | seed | value | returns |
 | --- | --- | --- |
 | 524 | 7 | true |
-"#;
+";
     write(root, "limit.rs.v.md", markdown);
     let valid = verify(root, "limit.rs.v.md");
     assert!(valid.passed, "{:?}", valid.diagnostics);
