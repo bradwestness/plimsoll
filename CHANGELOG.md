@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Run the pinned VerifiedMark Core, Rust profile, and report fixture checks in
+  CI. The conformance test fails when a configured corpus is missing or empty.
 - **Crate-aware executable specs:** Plimsoll runs scenarios, fuzzing, and simulations through the Rust crate's module tree, so functions can use sibling modules and crate-root items. Greenhouse now keeps its verified timing policy next to the watering service.
 
 ## [0.2.0] - 2026-12-17

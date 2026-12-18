@@ -22,6 +22,13 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Check out the frozen VerifiedMark corpus
+        uses: actions/checkout@v7
+        with:
+          repository: bradwestness/verifiedmark
+          ref: 3dcc2150369b735473c713cfd31edaed0d92d289 # v0.2.0
+          path: .verifiedmark-reference
+
       - name: Install Z3
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
 
@@ -48,6 +55,8 @@ jobs:
         run: cargo doc --no-deps --workspace --lib
 
       - name: Unit & integration tests
+        env:
+          VERIFIEDMARK_CONFORMANCE_DIR: ${{ github.workspace }}/.verifiedmark-reference/conformance
         run: cargo test --workspace --all-features
 
       - name: Verify Plimsoll specs and example apps
