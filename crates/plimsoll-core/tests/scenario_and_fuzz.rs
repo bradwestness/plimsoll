@@ -27,7 +27,7 @@ fn executes_multistep_stateful_scenario_with_sim_host() {
     let spec = r#"# shop/orders
 
 ## Permissions
-- Allow: `db`, `fs`, `http`, `clock`, `io`, `rng`
+- Allow: `alloc`, `db`, `fs`, `http`, `clock`, `io`, `rng`
 
 ## Behavior
 
@@ -112,7 +112,7 @@ fn executes_zero_dependency_local_host_trait_scenario() {
     let spec = r#"# sessions/cache
 
 ## Permissions
-- Allow: `db`, `http`, `clock`, `io`
+- Allow: `alloc`, `db`, `http`, `clock`, `io`
 
 ## Behavior
 
@@ -166,7 +166,7 @@ fn executes_bounded_seeded_fuzz_generators_and_roundtrips() {
     let spec = r"# crypto/xor
 
 ## Permissions
-- Only: `pure`
+- Only: `alloc`
 
 ## Behavior
 
@@ -262,7 +262,7 @@ fn fuzz_and_scenario_capture_panics_and_support_expect_failure() {
     let expect_fail_spec = r#"# test/scenario_expect_fail
 
 ## Permissions
-- Allow: `db`
+- Allow: `alloc`, `db`
 
 ## Behavior
 
@@ -357,7 +357,7 @@ fn executes_multiseed_simulate_with_prestate_and_local_host_trait() {
     let spec = r#"# broker/sim
 
 ## Permissions
-- Allow: `db`, `clock`, `rng`, `io`
+- Allow: `alloc`, `db`, `clock`, `rng`, `io`
 
 ## Behavior
 

@@ -36,7 +36,7 @@ jobs:
           cargo clippy --workspace --all-targets -- -D warnings
           RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --workspace --lib
           cargo test --workspace --all-features
-          cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples/mini-redis
+          cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples
 
       - name: Authenticate with crates.io (Trusted Publishing)
         uses: rust-lang/crates-io-auth-action@v1

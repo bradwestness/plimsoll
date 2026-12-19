@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::limits::{is_valid_fuzz_int_range, is_valid_fuzz_len_range, is_valid_fuzz_runs};
 use crate::runner::literals::{expr_mentions_ident, translate_core_expr_to_rust};
-use crate::spec::{SpecDocument, SpecFunction, SpecFuzz};
+use crate::spec::{PointerWidth, SpecDocument, SpecFunction, SpecFuzz};
 
 /// Validated deterministic input generator for a single `#### Fuzz` variable.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -97,7 +97,12 @@ pub fn parse_fuzz_block(
     let mut generators = BTreeMap::new();
     for (var_name, raw_gen) in &fuzz.generators {
         let inferred_ty = infer_var_rust_type(var_name, spec_fn, spec);
-        let parsed_gen = parse_generator(var_name, raw_gen, inferred_ty.as_deref())?;
+        let parsed_gen = parse_generator(
+            var_name,
+            raw_gen,
+            inferred_ty.as_deref(),
+            spec.limits.pointer_width,
+        )?;
         generators.insert(var_name.clone(), parsed_gen);
     }
 
@@ -176,6 +181,7 @@ fn parse_generator(
     var_name: &str,
     raw: &str,
     inferred_ty: Option<&str>,
+    ptr_width: PointerWidth,
 ) -> Result<FuzzGenerator, String> {
     let trimmed = raw.trim();
     if trimmed == "bool" || trimmed == "bool()" {
@@ -207,7 +213,7 @@ fn parse_generator(
             } else {
                 kind.to_string()
             };
-            validate_range_fits_int_type(lo, hi, &rust_ty, var_name)?;
+            validate_range_fits_int_type(lo, hi, &rust_ty, var_name, ptr_width)?;
             Ok(FuzzGenerator::Int { lo, hi, rust_ty })
         }
         "bytes" => {
@@ -247,7 +253,7 @@ fn parse_generator(
                 ));
             }
             let (elem_ty, owned) = infer_buf_elem_type(inferred_ty, val_lo, val_hi);
-            validate_range_fits_int_type(val_lo, val_hi, &elem_ty, var_name)?;
+            validate_range_fits_int_type(val_lo, val_hi, &elem_ty, var_name, ptr_width)?;
             Ok(FuzzGenerator::Buf {
                 len_lo,
                 len_hi,
@@ -325,21 +331,30 @@ fn validate_range_fits_int_type(
     hi: i64,
     rust_ty: &str,
     var_name: &str,
+    ptr_width: PointerWidth,
 ) -> Result<(), String> {
+    let narrow_ptr = matches!(ptr_width, PointerWidth::Bits32 | PointerWidth::Portable);
     let fits = match rust_ty {
         "i8" => lo >= i64::from(i8::MIN) && hi <= i64::from(i8::MAX),
         "i16" => lo >= i64::from(i16::MIN) && hi <= i64::from(i16::MAX),
         "i32" => lo >= i64::from(i32::MIN) && hi <= i64::from(i32::MAX),
+        "isize" if narrow_ptr => lo >= i64::from(i32::MIN) && hi <= i64::from(i32::MAX),
         "i64" | "isize" => true,
         "u8" => lo >= 0 && hi <= i64::from(u8::MAX),
         "u16" => lo >= 0 && hi <= i64::from(u16::MAX),
         "u32" => lo >= 0 && hi <= i64::from(u32::MAX),
+        "usize" if narrow_ptr => lo >= 0 && hi <= i64::from(u32::MAX),
         "u64" | "usize" => lo >= 0,
         _ => false,
     };
     if !fits {
+        let width_note = if narrow_ptr && matches!(rust_ty, "usize" | "isize") {
+            " under 32-bit/portable pointer width"
+        } else {
+            ""
+        };
         return Err(format!(
-            "Fuzz range {lo}..={hi} for '{var_name}' does not fit in Rust type '{rust_ty}'"
+            "Fuzz range {lo}..={hi} for '{var_name}' does not fit in Rust type '{rust_ty}'{width_note}"
         ));
     }
     Ok(())

@@ -105,6 +105,9 @@ impl CapabilityVisitor<'_> {
             return;
         }
         let joined = segments.join("::");
+        if segments[0] == "alloc" {
+            self.require_cap("alloc", &format!("heap allocation API via `{joined}`"));
+        }
         // Handle `std::...` or `::std::...`
         let rest = if segments[0] == "std" {
             &segments[1..]
@@ -113,6 +116,9 @@ impl CapabilityVisitor<'_> {
         };
         if let Some(first) = rest.first() {
             match first.as_str() {
+                "vec" | "boxed" | "string" if segments[0] == "std" => {
+                    self.require_cap("alloc", &format!("heap allocation API via `{joined}`"));
+                }
                 "fs" => {
                     self.require_cap("fs", &format!("ambient filesystem access via `{joined}`"));
                 }
@@ -138,6 +144,12 @@ impl CapabilityVisitor<'_> {
                 continue;
             }
             match seg.as_str() {
+                "Vec" | "String" | "Box" => {
+                    self.require_cap(
+                        "alloc",
+                        &format!("heap-allocating type `{joined}` requires `alloc` capability"),
+                    );
+                }
                 "HashMap" | "HashSet" | "RandomState" => {
                     self.require_cap(
                         "rng",
@@ -392,6 +404,9 @@ impl<'ast> Visit<'ast> for CapabilityVisitor<'_> {
             .map(|s| s.ident.to_string())
             .unwrap_or_default();
         match name.as_str() {
+            "vec" | "format" => {
+                self.require_cap("alloc", &format!("heap-allocating macro `{name}!`"));
+            }
             "print" | "println" | "eprint" | "eprintln" | "dbg" => {
                 self.require_cap("io", &format!("console macro `{name}!`"));
             }

@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use syn::{BinOp as SynBinOp, Expr, Lit, UnOp};
 
+use crate::smt::int_wrap::emit_plain_shift;
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::{emit_int_binop, emit_int_cmp, push_obligation};
 use crate::smt::pattern::conjoin;
@@ -109,6 +110,9 @@ pub(crate) fn lower_binary(
     } else {
         expected.filter(|t| matches!(t, RustType::Int(_)))
     };
+    if matches!(b.op, SynBinOp::Shl(_) | SynBinOp::Shr(_)) {
+        return lower_shift_binary(ctx, b, operand_expected);
+    }
     let (lhs, rhs) = lower_binary_operands(ctx, &b.left, &b.right, operand_expected)?;
     match b.op {
         SynBinOp::Eq(_) | SynBinOp::Ne(_) => {
@@ -170,8 +174,6 @@ pub(crate) fn lower_binary(
                 SynBinOp::BitAnd(_) => "&",
                 SynBinOp::BitOr(_) => "|",
                 SynBinOp::BitXor(_) => "^",
-                SynBinOp::Shl(_) => "<<",
-                SynBinOp::Shr(_) => ">>",
                 _ => return Err("unsupported binary operator (fail-closed)".to_string()),
             };
             emit_int_binop(
@@ -185,6 +187,41 @@ pub(crate) fn lower_binary(
             )
         }
     }
+}
+
+fn lower_shift_binary(
+    ctx: &mut LowerCtx<'_>,
+    b: &syn::ExprBinary,
+    operand_expected: Option<&RustType>,
+) -> Result<SmtVal, String> {
+    let lhs = ctx.lower_rust_expr(&b.left, operand_expected)?;
+    let rhs = if is_untyped_rust_expr(&b.right, &ctx.env, &ctx.constants) {
+        let rhs_hint = lhs.rust_type();
+        ctx.lower_rust_expr(&b.right, Some(&rhs_hint))?
+    } else {
+        ctx.lower_rust_expr(&b.right, None)?
+    };
+    let (RustType::Int(l_kind), l_smt) = lhs.as_scalar()? else {
+        return Err("shift op on non-integer".to_string());
+    };
+    let (RustType::Int(r_kind), r_smt) = rhs.as_scalar()? else {
+        return Err("shift count must be an integer".to_string());
+    };
+    let op_str = if matches!(b.op, SynBinOp::Shl(_)) {
+        "<<"
+    } else {
+        ">>"
+    };
+    Ok(emit_plain_shift(
+        op_str,
+        *l_kind,
+        *r_kind,
+        l_smt,
+        r_smt,
+        ctx.overflow,
+        &ctx.path_cond,
+        &mut ctx.obligations,
+    ))
 }
 
 fn try_lower_negated_int_lit(

@@ -27,7 +27,8 @@ const IV: [u32; 8] = [
 const MSG_PERMUTATION: [usize; 16] = [2, 6, 3, 10, 7, 0, 4, 13, 1, 11, 12, 5, 9, 14, 15, 8];
 
 /// Computes the 256-bit BLAKE3 hash of `input` as lowercase hex (`64` chars).
-pub(crate) fn blake3_hex(input: &[u8]) -> String {
+#[must_use]
+pub fn blake3_hex(input: &[u8]) -> String {
     let bytes = blake3_hash(input);
     let mut out = String::with_capacity(OUT_LEN * 2);
     for b in bytes {

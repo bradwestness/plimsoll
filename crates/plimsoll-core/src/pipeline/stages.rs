@@ -9,7 +9,7 @@ use crate::analyzer::{ParsedModule, check_capabilities, collect_module};
 use crate::pipeline::{RunCounters, VerifyOptions};
 use crate::smt::registry::ImportedScope;
 use crate::smt::verify::verify_function_with_scope;
-use crate::smt::verify_state_machine;
+use crate::smt::verify_state_machine_with_scope;
 use crate::spec::{Diagnostic, SpecDocument, SpecExpectFailure, VerifySummary};
 
 #[allow(clippy::too_many_arguments)]
@@ -171,12 +171,16 @@ pub(crate) fn run_proof_stage(
                 proved_fns.extend(fsm.target_method.iter().cloned());
                 continue;
             }
-            let (fsm_diags, hits) = verify_state_machine(fsm, spec, module, display, &opts.z3)?;
+            let (fsm_diags, hits) =
+                verify_state_machine_with_scope(fsm, spec, module, imported, display, &opts.z3)?;
             summary.proofs_cached += hits;
             if fsm_diags.is_empty() {
                 summary.state_machines_verified += 1;
                 if let Some(target) = &fsm.target_method {
                     proved_fns.insert(target.clone());
+                }
+                if let Some(tc) = &fsm.terminal_check {
+                    proved_fns.insert(tc.clone());
                 }
             } else {
                 spec_diags.extend(fsm_diags);

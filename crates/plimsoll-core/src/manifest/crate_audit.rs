@@ -1,12 +1,15 @@
 //! Crate-level `#![no_std]` / `#![forbid(unsafe_code)]` and `## Dependencies` audit entrypoint.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use crate::PlimsollError;
-use crate::manifest::compose::canonicalize_capability;
+use crate::manifest::ceiling::{CeilingContext, check_within_ceiling};
+use crate::manifest::compose::{canonicalize_capability, compose_with_ancestors};
 use crate::manifest::deps_audit::{audit_dependencies_section, find_dependencies_section};
+use crate::manifest::resolve_local_path_deps;
 use crate::manifest::toml_mini::{CargoManifestInfo, parse_cargo_toml};
-use crate::spec::{Diagnostic, PermissionMode, SpecDocument, SpecPermissions};
+use crate::spec::{Diagnostic, PermissionMode, SpecDocument, SpecPermissions, parse_document};
 
 /// Audits a `_crate.rs.v.md` manifest against its crate root (`src/lib.rs`), `Cargo.toml`, and `Cargo.lock`.
 pub fn audit_crate_manifest(
@@ -219,4 +222,113 @@ fn cargo_toml_forbids_unsafe(
         cur = dir.parent();
     }
     Ok(false)
+}
+
+/// Cross-checks per-crate `## Dependencies` capability ceilings (and the enclosing crate's
+/// `## Permissions`) against local path dependencies' `_crate.rs.v.md` manifests when present.
+pub(crate) fn check_local_path_dep_manifests(
+    crate_dir: &Path,
+    allowed_caps: &BTreeMap<String, Vec<String>>,
+    enclosing_perms: &SpecPermissions,
+    display: &str,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(), PlimsollError> {
+    let path_deps = resolve_local_path_deps(crate_dir);
+    for (alias, dep_dir) in path_deps {
+        let dep_manifest = [
+            dep_dir.join("_crate.rs.v.md"),
+            dep_dir.join("src").join("_crate.rs.v.md"),
+        ]
+        .into_iter()
+        .find(|p| p.is_file());
+        let Some(manifest_path) = dep_manifest else {
+            continue;
+        };
+
+        let dep_pkg_norm = std::fs::read_to_string(dep_dir.join("Cargo.toml"))
+            .ok()
+            .and_then(|t| parse_cargo_toml(&t).package_name)
+            .map(|n| n.trim().replace('-', "_").to_ascii_lowercase());
+        let alias_norm = alias.trim().replace('-', "_").to_ascii_lowercase();
+        let dep_label = dep_pkg_norm.as_deref().unwrap_or(&alias_norm);
+
+        let text = std::fs::read_to_string(&manifest_path)?;
+        let dep_display = manifest_path.display().to_string();
+        let parsed = parse_document(&text, Some(&dep_display));
+        let Some(raw_dep) = parsed.spec else {
+            diags.push(
+                Diagnostic::error(
+                    "dependencies",
+                    format!(
+                        "local path dependency '{dep_label}' manifest '{}' failed to parse",
+                        manifest_path.display()
+                    ),
+                )
+                .with_spec(display)
+                .with_target(dep_label),
+            );
+            continue;
+        };
+        let (dep_spec, comp_diags) =
+            compose_with_ancestors(&manifest_path, &raw_dep, &dep_display)?;
+        if let Some(first) = comp_diags.first() {
+            diags.push(
+                Diagnostic::error(
+                    "dependencies",
+                    format!(
+                        "local path dependency '{dep_label}' manifest failed composition: {}",
+                        first.message
+                    ),
+                )
+                .with_spec(display)
+                .with_target(dep_label),
+            );
+            continue;
+        }
+
+        let declared_caps = dep_pkg_norm
+            .as_deref()
+            .and_then(|k| allowed_caps.get(k))
+            .or_else(|| allowed_caps.get(&alias_norm));
+        let ctx = CeilingContext {
+            stage: "dependencies",
+            subject: "local path dependency crate manifest",
+            display,
+            target: Some(dep_label),
+            line: 1,
+        };
+        if let Some(raw_caps) = declared_caps
+            && !raw_caps.is_empty()
+        {
+            let mut norm_caps = Vec::new();
+            for raw in raw_caps {
+                for c in canonicalize_capability(raw) {
+                    norm_caps.push(c.to_string());
+                }
+            }
+            let dep_ceiling = SpecPermissions {
+                mode: PermissionMode::Only,
+                capabilities: norm_caps,
+                denied: Vec::new(),
+            };
+            check_within_ceiling(
+                &dep_ceiling,
+                &format!("## Dependencies ceiling for '{dep_label}'"),
+                &dep_spec.permissions,
+                dep_label,
+                &ctx,
+                diags,
+            );
+        } else if enclosing_perms.mode != PermissionMode::Unspecified {
+            check_within_ceiling(
+                enclosing_perms,
+                display,
+                &dep_spec.permissions,
+                dep_label,
+                &ctx,
+                diags,
+            );
+        }
+    }
+    Ok(())
 }
