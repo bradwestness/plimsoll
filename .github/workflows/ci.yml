@@ -21,8 +21,66 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Detect code or spec changes
+        id: changes
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT_NAME" != "pull_request" ]]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Non-PR event ($EVENT_NAME): running full CI."
+            exit 0
+          fi
+
+          if [[ -z "$BASE_SHA" ]]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Missing PR base SHA (fail-safe): running full CI."
+            exit 0
+          fi
+
+          if ! git cat-file -e "${BASE_SHA}^{commit}" 2>/dev/null; then
+            git fetch --no-tags origin "$BASE_SHA"
+          fi
+
+          changed_files="$(git diff --name-only "${BASE_SHA}...HEAD")"
+          if [[ -z "$changed_files" ]]; then
+            echo "code_changed=true" >> "$GITHUB_OUTPUT"
+            echo "Empty diff (fail-safe): running full CI."
+            exit 0
+          fi
+
+          code_changed=false
+          while IFS= read -r file; do
+            [[ -z "$file" ]] && continue
+            case "$file" in
+              *.v.md)
+                code_changed=true
+                break
+                ;;
+              docs/*|site/*|README.md|CHANGELOG.md|ROADMAP.md|CONFORMANCE.md|AGENTS.md|CONTRIBUTING.md|SECURITY.md|LICENSE)
+                ;;
+              *)
+                code_changed=true
+                break
+                ;;
+            esac
+          done <<< "$changed_files"
+
+          echo "code_changed=${code_changed}" >> "$GITHUB_OUTPUT"
+          if [[ "$code_changed" == "true" ]]; then
+            echo "Code, config, or VerifiedMark spec (*.v.md) changed: running full CI."
+          else
+            echo "Only docs/site/prose files changed on PR: skipping Rust/Z3 build and test steps."
+          fi
 
       - name: Check out the pinned VerifiedMark corpus
+        if: steps.changes.outputs.code_changed == 'true'
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
@@ -30,39 +88,49 @@ jobs:
           path: .verifiedmark-reference
 
       - name: Install Z3
+        if: steps.changes.outputs.code_changed == 'true'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends z3
 
       - name: Setup Rust
+        if: steps.changes.outputs.code_changed == 'true'
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
 
       - name: Rust Cache
+        if: steps.changes.outputs.code_changed == 'true'
         uses: Swatinem/rust-cache@v2
 
       - name: File-size gate
+        if: steps.changes.outputs.code_changed == 'true'
         run: ./scripts/check-file-sizes.sh
 
       - name: Format check
+        if: steps.changes.outputs.code_changed == 'true'
         run: cargo fmt --check
 
       - name: Clippy
+        if: steps.changes.outputs.code_changed == 'true'
         run: cargo clippy --workspace --all-targets -- -D warnings
 
       - name: Rustdoc
+        if: steps.changes.outputs.code_changed == 'true'
         env:
           RUSTDOCFLAGS: "-D warnings"
         run: cargo doc --no-deps --workspace --lib
 
       - name: Unit & integration tests
+        if: steps.changes.outputs.code_changed == 'true'
         env:
           VERIFIEDMARK_CONFORMANCE_DIR: ${{ github.workspace }}/.verifiedmark-reference/conformance
         run: cargo test --workspace --all-features
 
       - name: Verify Plimsoll specs and example apps
+        if: steps.changes.outputs.code_changed == 'true'
         run: cargo run -p cargo-plimsoll -- plimsoll verify crates/plimsoll-core examples
 
       - name: Check shared proof and execution verdicts
+        if: steps.changes.outputs.code_changed == 'true'
         run: |
           cargo build --locked -p cargo-plimsoll
           python3 .verifiedmark-reference/scripts/check-shared-execution.py rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json
