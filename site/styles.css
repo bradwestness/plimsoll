@@ -501,6 +501,7 @@ a:hover { text-decoration: underline; }
   font-size: 0.91rem;
   color: #f4f8fc;
 }
+.tb-value a { color: #f6c478; text-decoration: underline; }
 
 /* Pinned Nautical Chart Sheets */
 .chart-sheet {
@@ -697,6 +698,17 @@ a:hover { text-decoration: underline; }
   flex-wrap: wrap;
   justify-content: space-between;
   gap: 12px;
+}
+
+.footer-ecosystem {
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid color-mix(in srgb, var(--deck-muted) 28%, transparent);
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.84rem;
 }
 
 @media (max-width: 900px) {

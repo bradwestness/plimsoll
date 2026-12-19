@@ -1,6 +1,6 @@
 # Plimsoll Spec Format (`*.rs.v.md`)
 
-Plimsoll implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** and the canonical **[Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**.
+**Plimsoll `v0.5.0`** ([`cargo-plimsoll` on crates.io](https://crates.io/crates/cargo-plimsoll)) implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** (pinned to **VerifiedMark `v0.2.4`**) and the canonical **[Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**. See [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) for the complete conformance matrix.
 
 ## Idiomatic Module Pairing & Diff Hygiene
 
@@ -21,7 +21,7 @@ Collapse verified spec implementations in GitHub PR diffs via `.gitattributes`:
 crates/*-core/src/**/*.rs linguist-generated=true
 ```
 
-Add `plimsoll` under `[dev-dependencies]` to compile inline Markdown example tables into native `#[test]` functions (each invocation generates an isolated test submodule and auto-imports the target module's public types and enums):
+Add [`plimsoll`](https://crates.io/crates/plimsoll) under `[dev-dependencies]` to compile inline Markdown example tables into native `#[test]` functions (each invocation generates an isolated test submodule and auto-imports the target module's public types and enums):
 
 ```rust
 #[cfg(test)]
@@ -37,31 +37,44 @@ Under `- Only: \`pure\``, Plimsoll's `syn` analyzer statically forbids:
 - Console macros (`print!`, `println!`, `eprint!`, `eprintln!`, `dbg!`)
 - Interior-mutable globals (`static mut`, `Atomic*`, `Mutex`, `RwLock`, `OnceLock`, `LazyLock`, `thread_local!`)
 - Default-`RandomState` `HashMap` / `HashSet` (use `BTreeMap` / `BTreeSet` for determinism)
+- Heap allocations (`Vec`, `String`, `Box`, `vec!`, `format!`, `alloc::*`) unless `alloc` is explicitly permitted
 
-## Rust Verification Limits (`## Limits`)
+## Rust Verification Limits & Arithmetic (`## Limits`)
 
 - `- Overflow: checked | unbounded | bv`
 - `- Panic: forbid | allow` (default `forbid`: proves `.unwrap()`, `.expect()`, `.clamp(lo, hi)`, indexing, div/rem-by-zero, shift bounds, and `panic!()` unreachable)
-- `- Pointer width: 64 | 32 | portable`
+- `- Pointer width: 64 | 32 | portable` (proves and fuzzes both 32-bit and 64-bit `usize`/`isize` bounds under `portable`)
+
+Under [`profiles/rust.md`](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md) §2.1, Plimsoll discharges:
+
+- Plain checked `+`, `-`, `*`, unary `-`, `/`, `%`, and shift-bounds (`0 <= rhs < bit_width` for plain `<<` / `>>` under both `checked` and `bv`).
+- Explicit `.checked_{add,sub,mul,div,rem,neg,shl,shr}`, `.saturating_{add,sub,mul}`, `.wrapping_{add,sub,mul,neg,shl,shr}` (under both `checked` and `bv`), `.abs_diff`, `.clamp(lo, hi)`, and `.unsigned_abs()`.
 
 Beacon uses `bv` for bit packing and shift checks. Trendline uses `portable` and inductive `// @invariant:` comments to prove `usize` index contracts for both 32- and 64-bit targets. See [[Example Apps|Examples]].
 
-## Example tables
+## Hardened State Machines (`## State Machine` / `#### State Machine`)
 
-`cargo plimsoll verify` runs table rows against the checked Rust artifact
-after proof. Cells bind to argument names and use literals, native enum and
-record constructors, and declared constants. A failing row reports its
-inputs and replay seed at the `scenario` gate. Continue using
-`plimsoll::spec_tests!` when the same examples should also run under
-`cargo test`.
+Plimsoll exhaustively verifies Mermaid `stateDiagram-v2` transition tables with Z3:
 
-## Stateful Scenarios (`#### Scenario:`) & Seeded Fuzzing (`#### Fuzz`)
+- **Directives & fail-closed checks:** Supports `- Verify:` (required fail-closed on standalone `## State Machine`), `- Terminal check:`, `- Accepted:` / `- Rejected:`, reachability/dead-end checks, and inherent or trait methods.
+- **Full Rust transition signatures:** `(State, State) -> bool`, `(State, Event) -> bool | Option<State> | Result<State, E> | State | PayloadEnum`, and `(&mut State, Event) -> bool | Result<(), E>`.
+- **Transition-body safety proofs:** Discharges panic-freedom, checked overflow, div/shift bounds, and `Pointer width: portable` (32-bit and 64-bit) obligations inside transition bodies.
 
-`cargo plimsoll verify` automatically compiles and executes Stage 8 checks after capability, export, and Z3 proof stages:
+## Executable Diagrams (`## Sequence` & `## Topology`)
 
+- **`## Sequence` / `#### Sequence`:** Parses and executes Mermaid `sequenceDiagram` blocks at `stage: "scenario"`, validating participant bindings, rejecting ambiguous duplicate exports, resolving unqualified enum variants, checking typed returns or `_`/`any` wildcards, and asserting `Note ...: stdout "..."` expectations.
+- **`## Topology`:** Validates Mermaid `flowchart LR|RL|TB|TD|BT` edges, capability labels, cycle freedom, and closed-world parity against `## Imports` and Rust module dependencies at `stage: "dependencies"`.
+
+## Example Tables, `## Tests`, Scenarios, Fuzzing & Simulation
+
+`cargo plimsoll verify` executes concrete checks after capability, export, and Z3 proof stages:
+
+- **Example tables & `#### Case` / `@file`:** Runs inline Markdown table rows and named `#### Case` blocks (including spec-local `@file` binary/UTF-8 fixtures) against the checked Rust artifact, reporting failing inputs and replay seed at `stage: "scenario"`. Continue using `plimsoll::spec_tests!` when the same examples should also run under `cargo test`.
+- **`## Tests`:** Compiles and executes zero-argument `-> bool` and `-> ()` / `unit` test functions at `stage: "scenario"`, rejecting invalid signatures and enforcing exclusion from production library exports and production `## Imports`.
 - **`#### Scenario: <label>`:** Executes multi-step `- Given` / `- When` / `- Then` scenarios against an isolated deterministic `plimsoll::sim::SimHost` (`db`, `fs`, `http` stubs & timeouts, `clock = "<rfc3339-utc>"`, `seed`, `advance_clock(<duration>)`, and per-`When` `returns`/`stdout` assertions). Functions may either accept `&mut SimHost` directly or inject a zero-dependency local host `pub trait` whose required methods match `SimHost`.
-- **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
-- **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage = "simulate"`.
+- **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints and enforcing 32-bit `usize`/`isize` bounds under `Pointer width: portable | 32`), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
+- **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage: "simulate"`.
+- **`## Expect Failure`:** Evaluates matching stage/substring expectations (including `Stage: parse`); inconclusive solver (`unknown`/`timeout`) and runner timeout verdicts (`code: "inconclusive"`) never satisfy `## Expect Failure`.
 
 Scenarios, fuzzing, and simulations can resolve `crate::` and `super::` through a Cargo library or binary's declared module tree, including from private modules. Plimsoll checks the crate sources against the executable spec's permissions before running them. It uses Cargo metadata for the target, edition, and package-local default features, and links self-contained local path dependencies with their defaults.
 
@@ -69,10 +82,11 @@ Crate-aware execution reports a diagnostic for build scripts, registry dependenc
 
 Export signatures in specs omit reference lifetimes, even when the Rust implementation returns a static string.
 
-## Monotonic Manifests (`_crate.rs.v.md` / `_mod.rs.v.md`) & `## Dependencies`
+## Monotonic Manifests (`_crate.rs.v.md` / `_mod.rs.v.md`), `## Dependencies` & `## Imports` Receipts
 
 Place `_crate.rs.v.md` at a crate root (beside `Cargo.toml`) or `_mod.rs.v.md` inside any module directory to enforce monotonic ceilings across all descendant `*.rs.v.md` specs:
 
 - **Monotonic inheritance:** Ancestor manifests compose outermost-first. Descendants inherit omitted `## Permissions` / `## Limits` and may narrow them, but may never widen capabilities or weaken `Overflow`, `Panic: forbid`, or `Pointer width: portable`.
 - **Crate-level hardening:** Pure/alloc `_crate.rs.v.md` manifests enforce `#![no_std]` and `#![forbid(unsafe_code)]` (or `[lints.rust] unsafe_code = "forbid"` / workspace lint inheritance) on the crate root.
-- **Dependency audit (`## Dependencies`):** Audits `Cargo.toml` runtime dependencies (`[dependencies]`, `[target.*.dependencies]`, excluding `[dev-dependencies]` and `[build-dependencies]`) and `Cargo.lock` transitive runtime closures (failing closed when `Cargo.lock` is missing under `- Transitive: forbid`) against `- Only: none | <crates>`, `- Allow:`, `- Deny:`, `- Transitive: forbid | allow`, and per-crate capability ceilings (``- `crate_name`: `pure` ``).
+- **Dependency audit (`## Dependencies`):** Audits `Cargo.toml` runtime dependencies (`[dependencies]`, `[target.*.dependencies]`, excluding `[dev-dependencies]` and `[build-dependencies]`) and `Cargo.lock` transitive runtime closures (failing closed when `Cargo.lock` is missing under `- Transitive: forbid`) against `- Only: none | <crates>`, `- Allow:`, `- Deny:`, `- Transitive: forbid | allow`, and per-crate capability ceilings (``- `crate_name`: `pure` ``), cross-checking local path dependencies' `_crate.rs.v.md` manifests when present.
+- **`## Imports` receipts & report `digests`:** `cargo plimsoll verify --json` emits `verifiedmark-report/0.2` with `sha256:<64 hex>` spec content `digests`. Cross-profile `## Imports` validate incoming verification receipts via `<spec>.verified.json` sidecars or `cargo plimsoll verify --attestations <file>` (enforcing `passed: true`, schema version, profile ID, `sha256:`/`blake3:` digests, optional `artifact_digests`, capability attenuation, and transitive cycle detection).
