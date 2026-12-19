@@ -1,6 +1,6 @@
 # VerifiedMark Conformance (`plimsoll`)
 
-This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.2` specification suite.
+This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.2.4` (`a025b2b8`, commit `a025b2b819ebeb2fa2d747ce01bcbe3bc9378dea`) specification suite and conformance corpus.
 
 ## Supported Specification Surfaces
 
@@ -38,8 +38,8 @@ This document records **Plimsoll**'s conformance against the [VerifiedMark](http
 
 ## Optional Stages (Not Yet Implemented)
 
-- **`coverage` (`summary.branch_coverage`):** Currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
-- **`mutation` (`summary.mutation_completeness`):** Currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
+- **`coverage` (`summary.branch_coverage`):** Unimplemented; currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
+- **`mutation` (`summary.mutation_completeness`):** Unimplemented; currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
 
 ## Running Conformance Checks
 
@@ -57,5 +57,7 @@ python3 /path/to/verifiedmark/scripts/check-shared-execution.py rust \
 python3 /path/to/verifiedmark/scripts/check-shared-execution.py --wide rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
 python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-gates rust \
+  ./target/debug/cargo-plimsoll plimsoll verify --json
+python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-core rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
 ```
