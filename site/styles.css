@@ -700,17 +700,6 @@ a:hover { text-decoration: underline; }
   gap: 12px;
 }
 
-.footer-ecosystem {
-  margin-top: 12px;
-  padding-top: 12px;
-  border-top: 1px solid color-mix(in srgb, var(--deck-muted) 28%, transparent);
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: space-between;
-  gap: 10px;
-  font-size: 0.84rem;
-}
-
 @media (max-width: 900px) {
   .grid { grid-template-columns: repeat(2, 1fr); }
   .split-grid { grid-template-columns: 1fr; }
