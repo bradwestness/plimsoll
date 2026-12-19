@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-18
+
 ### Added
 - **VerifiedMark Core 0.2 `## Tests` execution (`runner/tests_exec.rs`, `analyzer/exports.rs`):** Compile and execute zero-argument `-> bool` and `-> ()` / `unit` test functions under `## Tests`, reporting test failures at `stage: "scenario"`, rejecting invalid signatures, and enforcing exclusion from production exports (`pub mod` library exports and production `## Imports`).
 - **Closed-world `## Topology` verification (`manifest/topology.rs`):** Validate Mermaid `flowchart LR|RL|TB|TD|BT` edges and capability labels against actual `## Imports` and Rust module dependencies at `stage: "dependencies"`, rejecting missing or undeclared edges, forbidden capabilities, and cycles.
@@ -15,6 +17,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Rust Profile 0.2 FSM signature & directive completeness (`smt/{fsm,fsm_verify,fsm_match}.rs`):** Support `- Terminal check:`, `- Accepted:`, `- Rejected:`, inherent/trait methods, and all Rust Profile 0.2 transition signatures (`(State, State) -> bool`, `(State, Event) -> State`, `(&mut State, Event) -> bool`, `(&mut State, Event) -> Result<(), E>`), plus fail-closed rejection when standalone `## State Machine` omits `- Verify:`.
 - **Rust Profile 0.2 arithmetic & shift completeness (`smt/{int_wrap,int_methods,ops,rust_ops}.rs`):** Support `.wrapping_{add,sub,mul,neg,shl,shr}` under both `- Overflow: checked` and `bv`, `.checked_{div,rem,neg,shl,shr}`, and plain `<<`/`>>` shift-bounds proof obligations (`0 <= rhs < bit_width`) under `- Overflow: checked`.
 - **Crate dependency ceiling cross-checks & `CONFORMANCE.md` (`manifest/crate_audit.rs`, `CONFORMANCE.md`):** Cross-check per-crate `## Dependencies` capability ceilings against local path dependencies' `_crate.rs.v.md` manifests when present, document Core 0.2 / Rust Profile 0.2 conformance in `CONFORMANCE.md`, and verify all `examples` in `.github/workflows/release.yml`.
+
+### Changed
+- **VerifiedMark `v0.2.4` Corpus Pin (`.github/workflows/ci.yml`, `CONFORMANCE.md`):** Pinned CI conformance testing to VerifiedMark `v0.2.4` (`a025b2b8`) and enabled `check-shared-execution.py` default, `--wide`, `--probe-gates`, and `--probe-core` gates in CI.
 
 ### Fixed
 - **Inconclusive solver/runner verdicts vs `## Expect Failure` (`pipeline/stages.rs`, `smt/{z3,fsm}.rs`, `spec/parser.rs`):** Tag inconclusive Z3 (`unknown`/`timeout`/resource limit) and runner timeout diagnostics with `code: "inconclusive"` so they never satisfy `## Expect Failure`, and evaluate `## Expect Failure` for `Stage: parse` even when parsing fails.

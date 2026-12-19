@@ -83,7 +83,7 @@ checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
 
 [[package]]
 name = "beacon"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
 ]
@@ -117,7 +117,7 @@ checksum = "776dfebd015e2d8732c684a2c71003674ccb49457b539b9e82151ba38e96dd7c"
 
 [[package]]
 name = "cargo-plimsoll"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "clap",
  "plimsoll-core",
@@ -331,21 +331,21 @@ dependencies = [
 
 [[package]]
 name = "greenhouse"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
 ]
 
 [[package]]
 name = "harbor-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
 ]
 
 [[package]]
 name = "harbor-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "harbor-core",
  "harbor-service",
@@ -354,7 +354,7 @@ dependencies = [
 
 [[package]]
 name = "harbor-service"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "harbor-core",
  "plimsoll",
@@ -465,14 +465,14 @@ checksum = "4566d79b1fa17cb1520b5ec00f8d8865b2121b8e2e27a6ebbac504f45d86eb36"
 
 [[package]]
 name = "mini-redis-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
 ]
 
 [[package]]
 name = "mini-redis-server"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "mini-redis-core",
 ]
@@ -515,14 +515,14 @@ checksum = "f6b464fbc74e149a392436b17d523f769e057cb6877f6a5c4618bc6f11800548"
 
 [[package]]
 name = "plimsoll"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll-macros",
 ]
 
 [[package]]
 name = "plimsoll-core"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
  "proc-macro2",
@@ -540,7 +540,7 @@ dependencies = [
 
 [[package]]
 name = "plimsoll-macros"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "trendline"
-version = "0.4.0"
+version = "0.5.0"
 dependencies = [
  "plimsoll",
 ]
