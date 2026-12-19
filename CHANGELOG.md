@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-19
+
 ### Added
 - **VerifiedMark Core `0.3` / Report `0.3` / Rust Profile `0.3` Conformance (`verifiedmark-core/0.3`, `verifiedmark-report/0.3`, `verifiedmark-rust/0.3`, `verifiedmark-ast/0.3`):**
   - Emit structured per-subject `evidence[]` records (`spec`, `spec_digest`, `core`, `profile`, `effective_policy`, `checked_inputs`, `eligible`) alongside `digests` (`spec/evidence.rs`, `pipeline/evidence.rs`), and validate incoming cross-profile `## Imports` receipts against `verifiedmark-report/0.3` `evidence[]` (`passed == true`, `eligible == true`, matching `spec_digest`, `core`, `profile`, `checked_inputs`, optional `artifact`, compatible `effective_policy.overflow`, and monotonic permissions subset) failing closed at `dependencies` (`manifest/evidence_check.rs`, `manifest/attestation.rs`).
@@ -15,7 +17,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - Support modeled invocation failure assertions in `#### Scenario:` (`#68`): `Then fails with "<fault>"` / `'...'` settling modeled scenario panics so subsequent host checks and later `When` steps can continue while preserving ordinary `Result::Err` returns as typed values and preventing unresolved effects, violated preconditions, non-string panics, or inconclusive failures from satisfying `fails with` (`runner/scenario_then.rs`, `runner/codegen.rs`, `sim.rs`, `runner/sim_runtime.rs`).
   - Support immutable `let <ident> = <expr>` bindings in `#### Simulate` (`#70`) evaluated once per seed in lexical order without re-invoking, rejecting `let result = ...`, duplicate `let`, and `- Given` after `let` at `parse` (`spec/body.rs`, `runner/simulate_ast.rs`, `runner/simulate_codegen.rs`).
   - Support explicit multi-receiver Mermaid `sequenceDiagram` participant bindings (`#45`): parse `participant`/`actor <Alias> as <workspace/module>`, reject duplicate aliases at `parse`, resolve bound receivers against the workspace module graph at `dependencies` before export lookup, allow unbound external callers, and execute nested multi-receiver calls (`runner/sequence_bind.rs`, `runner/sequence_ast.rs`, `runner/sequence_exec.rs`).
-- **CI Conformance Pin (`.github/workflows/ci.yml`, `CONFORMANCE.md`):** Pinned CI's VerifiedMark reference corpus to `f123861bc2d4a1dc87532f2a4efddd94caabbf10` (`v0.3` draft) and added `check-shared-execution.py --probe-03`.
+- **CI Conformance Pin (`.github/workflows/ci.yml`, `CONFORMANCE.md`):** Pinned CI's VerifiedMark reference corpus to frozen VerifiedMark `v0.3.0` (`ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025`) and added `check-shared-execution.py --probe-03`.
+
+### Changed
+- **Site & Wiki Updates (`README.md`, `CONFORMANCE.md`, `site/`, `docs/`):** Updated version metadata and documentation for Plimsoll `v0.7.0` targeting frozen `verifiedmark-core/0.3` and `verifiedmark-rust/0.3` (VerifiedMark `v0.3.0`).
 
 ## [0.6.0] - 2026-12-18
 

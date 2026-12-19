@@ -1,16 +1,16 @@
 # VerifiedMark Conformance (`plimsoll`)
 
-This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.3` draft (`f123861b`, commit `f123861bc2d4a1dc87532f2a4efddd94caabbf10`) specification suite and conformance corpus.
+This document records **Plimsoll** (`v0.7.0`)'s conformance against the frozen [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.3.0` (`ba12cc5e`, commit `ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025`) specification suite and conformance corpus.
 
 ## Supported Specification Surfaces
 
 | Surface | Target Version | Status |
 | :--- | :--- | :--- |
-| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.3` | Conformant (draft) |
-| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.3` | Conformant (draft) |
-| AST Schema (`schemas/ast.v0.3.schema.json`) | `verifiedmark-ast/0.3` | Conformant (draft) |
-| Verification Report (`schemas/verify-report.v0.3.schema.json`) | `verifiedmark-report/0.3` | Conformant (draft) |
-| MCP Oracle Contract (`schemas/oracle-mcp.v0.3.schema.json`) | `verifiedmark-oracle-mcp/0.3` | Conformant (draft) |
+| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.3` | Conformant (frozen) |
+| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.3` | Conformant (frozen) |
+| AST Schema (`schemas/ast.v0.3.schema.json`) | `verifiedmark-ast/0.3` | Conformant (frozen) |
+| Verification Report (`schemas/verify-report.v0.3.schema.json`) | `verifiedmark-report/0.3` | Conformant (frozen) |
+| MCP Oracle Contract (`schemas/oracle-mcp.v0.3.schema.json`) | `verifiedmark-oracle-mcp/0.3` | Conformant (frozen) |
 
 ## Core `0.3` Coverage Matrix
 

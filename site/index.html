@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="color-scheme" content="dark light" />
   <title>Plimsoll — Spec-Driven Formal Verification for Rust</title>
-  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.2) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
+  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.3) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
   <meta name="author" content="Brad Westness" />
   <link rel="canonical" href="https://plimsoll.westness.cc/" />
   <meta name="theme-color" content="#102030" media="(prefers-color-scheme: dark)" />
@@ -27,12 +27,12 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "Plimsoll",
-    "version": "0.6.0",
+    "version": "0.7.0",
     "url": "https://plimsoll.westness.cc/",
     "codeRepository": "https://github.com/bradwestness/plimsoll",
     "programmingLanguage": "Rust",
     "license": "https://opensource.org/licenses/MIT",
-    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.2) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
+    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.3) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
     "author": {
       "@type": "Person",
       "name": "Brad Westness",
@@ -202,7 +202,7 @@
               <div class="porthole-mount">
                 <img class="hero-logo" src="assets/logo.png" onerror="this.src='assets/plimsoll.svg'" alt="Plimsoll P-Monogram Load-Line Logo" width="124" height="124" />
               </div>
-              <p class="hero-kicker">Plimsoll v0.6.0 &middot; verifiedmark-rust/0.2 (VerifiedMark v0.2.4) &middot; Z3 Formal Proofs</p>
+              <p class="hero-kicker">Plimsoll v0.7.0 &middot; verifiedmark-rust/0.3 (VerifiedMark v0.3.0) &middot; Z3 Formal Proofs</p>
               <h1>Spec-driven formal verification for Rust</h1>
               <p class="epigraph">&ldquo;Keep your Cargo above the Plimsoll line.&rdquo;</p>
               <p class="subtitle">
@@ -226,7 +226,7 @@
                   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
                 </a>
                 <a class="btn btn-steel" href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll on Crates.io</a>
-                <a class="btn btn-steel" href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust Profile (0.2)</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust Profile (0.3)</a>
                 <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a>
               </div>
             </div>
@@ -238,15 +238,15 @@
             <div class="title-block" aria-label="Vessel specifications">
               <div class="tb-cell">
                 <span class="tb-label">Release</span>
-                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.6.0</a> &middot; Stable Rust (Ed. 2024)</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.7.0</a> &middot; Stable Rust (Ed. 2024)</span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Profile</span>
-                <span class="tb-value"><a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">verifiedmark-rust/0.2</a></span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">verifiedmark-rust/0.3</a></span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Conformance</span>
-                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">VerifiedMark v0.2.4</a></span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">VerifiedMark v0.3.0</a></span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Safety Gate</span>
@@ -345,8 +345,8 @@
               </div>
               <p>
                 SHA-256 content-addressed proofs persist in <code>.plimsoll-cache/</code>,
-                <code>cargo plimsoll verify --json</code> emits <code>verifiedmark-report/0.2</code> with <code>digests</code>
-                and cross-profile <code>## Imports</code> receipts (<code>--attestations</code>), plus <code>cargo plimsoll mcp</code>.
+                <code>cargo plimsoll verify --json</code> emits <code>verifiedmark-report/0.3</code> with <code>digests</code>
+                and federation <code>evidence[]</code> for cross-profile <code>## Imports</code> receipts (<code>--attestations</code>), plus <code>cargo plimsoll mcp</code>.
               </p>
             </article>
           </div>
@@ -457,7 +457,7 @@ cargo plimsoll init --sample
 <span class="tok-cm"># Run capability checks, Z3 formal proofs, and Mermaid FSM verification</span>
 cargo plimsoll verify ./crates
 
-<span class="tok-cm"># Emit canonical verifiedmark-report/0.2 JSON for CI or coding agents</span>
+<span class="tok-cm"># Emit canonical verifiedmark-report/0.3 JSON for CI or coding agents</span>
 cargo plimsoll verify ./crates --json
 
 <span class="tok-cm"># Optional Stage 10/11 branch coverage and mutation completeness gates</span>
@@ -465,8 +465,8 @@ cargo plimsoll verify ./crates --coverage --mutation --json</code></pre>
 
           <aside class="callout-note">
             <p>
-              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> <code>v0.2.4</code>
-              (<a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md"><code>verifiedmark-rust/0.2</code></a>):</strong>
+              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> <code>v0.3.0</code>
+              (<a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md"><code>verifiedmark-rust/0.3</code></a>):</strong>
               Plimsoll implements the open <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> specification standard
               and its canonical <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust profile</a>
               for mechanically verifiable <code>*.rs.v.md</code> contracts and machine-checkable verification reports.
@@ -479,7 +479,7 @@ cargo plimsoll verify ./crates --coverage --mutation --json</code></pre>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>Plimsoll v0.6.0 &middot; MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
+      <span>Plimsoll v0.7.0 &middot; MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
       <span>
         <a href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll</a> &middot;
         <a href="https://crates.io/crates/plimsoll">plimsoll</a> &middot;
