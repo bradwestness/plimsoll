@@ -1,6 +1,6 @@
 # Plimsoll Spec Format (`*.rs.v.md`)
 
-**Plimsoll `v0.5.0`** ([`cargo-plimsoll` on crates.io](https://crates.io/crates/cargo-plimsoll)) implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** (pinned to **VerifiedMark `v0.2.4`**) and the canonical **[Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**. See [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) for the complete conformance matrix.
+**Plimsoll `v0.6.0`** ([`cargo-plimsoll` on crates.io](https://crates.io/crates/cargo-plimsoll)) implements **[VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md)** (pinned to **VerifiedMark `v0.2.4`**) and the canonical **[Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md)**. See [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) for the complete conformance matrix.
 
 ## Idiomatic Module Pairing & Diff Hygiene
 
@@ -75,6 +75,7 @@ Plimsoll exhaustively verifies Mermaid `stateDiagram-v2` transition tables with 
 - **`#### Fuzz (N runs, ...)`:** Runs `1..=10,000` deterministic seeded sweeps over `int(lo..=hi)`, `bytes(lo..=hi)`, `ascii(lo..=hi)`, `buf(len_lo..=len_hi, val_lo..=val_hi)`, and `bool` generators (always covering range endpoints and enforcing 32-bit `usize`/`isize` bounds under `Pointer width: portable | 32`), reporting the exact failing `seed` and concrete witness inputs on property violation or panic.
 - **`#### Simulate (N seeds [, seed_start: M])`:** Sweeps `N` sequential seeds (`1..=10,000`) from fresh `- Given` virtual host pre-state, executes `seed_start` twice to enforce bit-for-bit replay determinism across return values and `SimHost` state, and reports failing seeds at `stage: "simulate"`.
 - **`## Expect Failure`:** Evaluates matching stage/substring expectations (including `Stage: parse`); inconclusive solver (`unknown`/`timeout`) and runner timeout verdicts (`code: "inconclusive"`) never satisfy `## Expect Failure`.
+- **Optional Stage 10 (`coverage`) & Stage 11 (`mutation`):** Pass `--coverage` / `--min-coverage <pct>` and/or `--mutation` / `--min-mutation <pct>` to `cargo plimsoll verify` to measure `#![no_std]`-safe branch coverage and Z3/concrete mutation completeness (`summary.branch_coverage`, `summary.mutation_completeness`).
 
 Scenarios, fuzzing, and simulations can resolve `crate::` and `super::` through a Cargo library or binary's declared module tree, including from private modules. Plimsoll checks the crate sources against the executable spec's permissions before running them. It uses Cargo metadata for the target, edition, and package-local default features, and links self-contained local path dependencies with their defaults.
 
