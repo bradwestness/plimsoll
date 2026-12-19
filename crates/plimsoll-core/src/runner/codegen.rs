@@ -3,7 +3,8 @@
 use std::fmt::Write as _;
 
 use crate::runner::examples::ParsedExample;
-use crate::runner::fuzz_ast::{FuzzGenerator, ParsedFuzz};
+use crate::runner::fuzz_ast::ParsedFuzz;
+use crate::runner::fuzz_codegen::emit_fuzz_fn;
 use crate::runner::literals::{emit_byte_slice_expr, emit_str_expr};
 use crate::runner::prelude::HARNESS_PRELUDE;
 use crate::runner::scenario_ast::{
@@ -79,6 +80,11 @@ fn emit_scenario_fn(
     out.push_str("    let outcome: Result<(), String> = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {\n");
     out.push_str("        let mut __host = plimsoll::sim::SimHost::new(__scenario_seed);\n");
     out.push_str("        let mut __stdout_mark: usize = 0;\n");
+    out.push_str("        let mut __http_mark: usize = 0;\n");
+    out.push_str("        let mut __unmocked_mark: usize = 0;\n");
+    out.push_str("        let mut __last_fault: Option<String> = None;\n");
+    out.push_str("        let mut __last_fault_disallowed: Option<String> = None;\n");
+    out.push_str("        let mut __fault_unsettled: bool = false;\n");
 
     let mut call_counter = 0usize;
     for (step_idx, step) in sc.steps.iter().enumerate() {
@@ -97,6 +103,7 @@ fn emit_scenario_fn(
         }
     }
 
+    out.push_str("        if __fault_unsettled { return Err(format!(\"panic during scenario: {}\", __last_fault.as_deref().unwrap_or(\"unknown\"))); }\n");
     out.push_str("        Ok(())\n");
     out.push_str("    })) {\n");
     out.push_str("        Ok(res) => res,\n");
@@ -209,11 +216,31 @@ fn emit_when_step(out: &mut String, step_no: usize, w: &WhenStep, call_counter: 
             callee,
             inject_host,
             args,
+            param_names,
+            given_checks,
             ..
         } => {
             *call_counter += 1;
             let res_var = format!("__call_res_{call_counter}");
+            out.push_str("        if __fault_unsettled { return Err(format!(\"panic during scenario: {}\", __last_fault.as_deref().unwrap_or(\"unknown\"))); }\n");
             out.push_str("        __stdout_mark = __host.stdout().len();\n");
+            out.push_str("        __http_mark = __host.http_calls().len();\n");
+            out.push_str("        __unmocked_mark = __host.unmocked_http_count();\n");
+            if given_checks.is_empty() {
+                out.push_str("        let __precond_ok: bool = true;\n");
+            } else {
+                out.push_str("        let __precond_ok: bool = {\n");
+                for (pname, arg_expr) in param_names.iter().zip(args.iter()) {
+                    let _ = writeln!(out, "            let {pname} = ({arg_expr});");
+                }
+                let joined = given_checks
+                    .iter()
+                    .map(|c| format!("({c})"))
+                    .collect::<Vec<_>>()
+                    .join(" && ");
+                let _ = writeln!(out, "            {joined}");
+                out.push_str("        };\n");
+            }
             let mut full_args = Vec::with_capacity(args.len() + 1);
             match inject_host {
                 HostInjection::None => {}
@@ -237,9 +264,39 @@ fn emit_when_step(out: &mut String, step_no: usize, w: &WhenStep, call_counter: 
             full_args.extend(args.iter().cloned());
             let _ = writeln!(
                 out,
-                "        let {res_var} = plimsoll_target::{callee}({});",
+                "        let {res_var} = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| plimsoll_target::{callee}({}))) {{",
                 full_args.join(", ")
             );
+            out.push_str("            Ok(__v) => { __last_fault = None; __last_fault_disallowed = None; __fault_unsettled = false; Some(__v) }\n");
+            out.push_str("            Err(__payload) => {\n");
+            out.push_str("                __fault_unsettled = true;\n");
+            out.push_str("                let __msg_opt = __panic_msg_opt(__payload);\n");
+            out.push_str("                if !__precond_ok {\n");
+            out.push_str("                    __last_fault_disallowed = Some(\"violated precondition\".to_string());\n");
+            out.push_str("                    __last_fault = Some(__msg_opt.unwrap_or_else(|| \"non-string panic\".to_string()));\n");
+            out.push_str(
+                "                } else if __host.unmocked_http_count() > __unmocked_mark {\n",
+            );
+            out.push_str("                    __last_fault_disallowed = Some(\"unresolved effect (unmocked virtual HTTP route)\".to_string());\n");
+            out.push_str("                    __last_fault = Some(__msg_opt.unwrap_or_else(|| \"non-string panic\".to_string()));\n");
+            out.push_str("                } else if let Some(__msg) = __msg_opt {\n");
+            out.push_str(
+                "                    if __msg.contains(\"unmocked virtual HTTP route:\") {\n",
+            );
+            out.push_str("                        __last_fault_disallowed = Some(\"unresolved effect\".to_string());\n");
+            out.push_str("                    } else {\n");
+            out.push_str("                        __last_fault_disallowed = None;\n");
+            out.push_str("                    }\n");
+            out.push_str("                    __last_fault = Some(__msg);\n");
+            out.push_str("                } else {\n");
+            out.push_str("                    __last_fault_disallowed = Some(\"non-string panic\".to_string());\n");
+            out.push_str(
+                "                    __last_fault = Some(\"non-string panic\".to_string());\n",
+            );
+            out.push_str("                }\n");
+            out.push_str("                None\n");
+            out.push_str("            }\n");
+            out.push_str("        };\n");
         }
     }
 }
@@ -251,15 +308,19 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
             expected_rust,
             is_bytes_return,
         } => {
+            let _ = writeln!(
+                out,
+                "        let Some(ref __val_{step_no}) = {res_var} else {{ return Err(format!(\"step #{step_no} (Then returns == ...): invocation failed ({{}})\", __last_fault.as_deref().unwrap_or(\"unknown\"))); }};"
+            );
             if *is_bytes_return {
                 let _ = writeln!(
                     out,
-                    "        if __plimsoll_as_bytes(&{res_var}) != {expected_rust} {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", __plimsoll_as_bytes(&{res_var}), {expected_rust})); }}"
+                    "        if __plimsoll_as_bytes(__val_{step_no}) != {expected_rust} {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", __plimsoll_as_bytes(__val_{step_no}), {expected_rust})); }}"
                 );
             } else {
                 let _ = writeln!(
                     out,
-                    "        let __expected_{step_no} = {expected_rust};\n        if {res_var} != __expected_{step_no} {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", {res_var}, __expected_{step_no})); }}"
+                    "        let __expected_{step_no} = {expected_rust};\n        if *__val_{step_no} != __expected_{step_no} {{ return Err(format!(\"step #{step_no} (Then returns == ...): got {{:?}}, expected {{:?}}\", __val_{step_no}, __expected_{step_no})); }}"
                 );
             }
         }
@@ -267,7 +328,11 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
             let n = emit_byte_slice_expr(needle);
             let _ = writeln!(
                 out,
-                "        if !__plimsoll_contains_bytes(&{res_var}, {n}) {{ return Err(format!(\"step #{step_no} (Then returns contains ...): return value {{:?}} did not contain {{:?}}\", {res_var}, String::from_utf8_lossy({n}))); }}"
+                "        let Some(ref __val_{step_no}) = {res_var} else {{ return Err(format!(\"step #{step_no} (Then returns contains ...): invocation failed ({{}})\", __last_fault.as_deref().unwrap_or(\"unknown\"))); }};"
+            );
+            let _ = writeln!(
+                out,
+                "        if !__plimsoll_contains_bytes(__val_{step_no}, {n}) {{ return Err(format!(\"step #{step_no} (Then returns contains ...): return value {{:?}} did not contain {{:?}}\", __val_{step_no}, String::from_utf8_lossy({n}))); }}"
             );
         }
         ThenStep::StdoutEq { expected } => {
@@ -314,6 +379,27 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
                 "        if __host.fs_exists({p}) {{ return Err(format!(\"step #{step_no} (Then fs[{{:?}}] is absent): path was present\", {p})); }}"
             );
         }
+        ThenStep::HttpCalled { .. }
+        | ThenStep::HttpCalledWith { .. }
+        | ThenStep::HttpCalledTimes { .. }
+        | ThenStep::HttpCalledTimesInLastCall { .. }
+        | ThenStep::HttpNotCalled { .. } => emit_http_then_step(out, step_no, t),
+        ThenStep::FailsWith { fault } => {
+            let f = emit_str_expr(fault);
+            let _ = writeln!(
+                out,
+                "        if let Some(ref __reason) = __last_fault_disallowed {{ return Err(format!(\"step #{step_no} (Then fails with {{:?}}): {{__reason}} cannot satisfy 'fails with'\", {f})); }}"
+            );
+            let _ = writeln!(
+                out,
+                "        match __last_fault.as_deref() {{\n            Some(__actual) if __actual == {f} => {{ __fault_unsettled = false; }}\n            Some(__actual) => return Err(format!(\"step #{step_no} (Then fails with {{:?}}): got fault {{:?}}\", {f}, __actual)),\n            None => return Err(format!(\"step #{step_no} (Then fails with {{:?}}): invocation returned normally instead of failing\", {f})),\n        }}"
+            );
+        }
+    }
+}
+
+fn emit_http_then_step(out: &mut String, step_no: usize, t: &ThenStep) {
+    match t {
         ThenStep::HttpCalled { method, url } => {
             let m = emit_str_expr(method);
             let u = emit_str_expr(url);
@@ -331,6 +417,30 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
                 "        if !__host.http_calls().iter().any(|c| c.method == {m} && c.url == {u} && c.body.as_slice() == {b}) {{ return Err(format!(\"step #{step_no}: expected HTTP {{}} {{}} to be called with {{:?}}\", {m}, {u}, String::from_utf8_lossy({b}))); }}"
             );
         }
+        ThenStep::HttpCalledTimes {
+            method,
+            url,
+            expected_count,
+        } => {
+            let m = emit_str_expr(method);
+            let u = emit_str_expr(url);
+            let _ = writeln!(
+                out,
+                "        let __actual_{step_no} = __host.http_calls().iter().filter(|c| c.method == {m} && c.url == {u}).count();\n        if __actual_{step_no} != {expected_count} {{ return Err(format!(\"step #{step_no}: expected HTTP {{}} {{}} to be called {expected_count} times, got {{}}\", {m}, {u}, __actual_{step_no})); }}"
+            );
+        }
+        ThenStep::HttpCalledTimesInLastCall {
+            method,
+            url,
+            expected_count,
+        } => {
+            let m = emit_str_expr(method);
+            let u = emit_str_expr(url);
+            let _ = writeln!(
+                out,
+                "        let __actual_{step_no} = __host.http_calls()[__http_mark..].iter().filter(|c| c.method == {m} && c.url == {u}).count();\n        if __actual_{step_no} != {expected_count} {{ return Err(format!(\"step #{step_no}: expected HTTP {{}} {{}} to be called {expected_count} times in last call, got {{}}\", {m}, {u}, __actual_{step_no})); }}"
+            );
+        }
         ThenStep::HttpNotCalled { method, url } => {
             let m = emit_str_expr(method);
             let u = emit_str_expr(url);
@@ -339,149 +449,6 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
                 "        if __host.http_calls().iter().any(|c| c.method == {m} && c.url == {u}) {{ return Err(format!(\"step #{step_no}: expected HTTP {{}} {{}} not to be called\", {m}, {u})); }}"
             );
         }
-    }
-}
-
-fn emit_fuzz_fn(out: &mut String, idx: usize, fz: &ParsedFuzz, seed_override: Option<u64>) {
-    let target_lit = emit_str_expr(&fz.owner_fn);
-    let label_lit = emit_str_expr(&format!("fuzz#{}", fz.block_index + 1));
-    let seed_base = seed_override.unwrap_or(1);
-    let _ = writeln!(out, "fn __run_fuzz_{idx}() {{");
-    let _ = writeln!(out, "    let __plimsoll_total_runs: u32 = {};", fz.runs);
-    out.push_str("    for __run_idx in 0..__plimsoll_total_runs {\n");
-    let _ = writeln!(
-        out,
-        "        let __seed: u64 = {seed_base}u64.wrapping_add(u64::from(__run_idx));"
-    );
-
-    let mut witness_pairs = Vec::new();
-    for (var_idx, (var_name, generator)) in fz.generators.iter().enumerate() {
-        emit_fuzz_var(out, var_idx, var_name, generator);
-        witness_pairs.push((var_name.clone(), generator));
-    }
-
-    out.push_str("        let __check = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {\n");
-    if let Some(call_args) = &fz.result_call_args {
-        let _ = writeln!(
-            out,
-            "            let result = plimsoll_target::{}({});",
-            fz.owner_fn,
-            call_args.join(", ")
-        );
-    }
-    for (orig_prop, rust_expr) in &fz.properties {
-        let prop_lit = emit_str_expr(orig_prop);
-        let _ = writeln!(
-            out,
-            "            if !({rust_expr}) {{ return Err(format!(\"fuzz property failed on seed {{}}: {{}}\", __seed, {prop_lit})); }}"
-        );
-    }
-    out.push_str("            Ok(())\n");
-    out.push_str("        }));\n");
-
-    out.push_str("        let __err_opt = match __check {\n");
-    out.push_str("            Ok(Ok(())) => None,\n");
-    out.push_str("            Ok(Err(msg)) => Some(msg),\n");
-    out.push_str("            Err(payload) => Some(format!(\"panic on seed {__seed}: {}\", __panic_msg(payload))),\n");
-    out.push_str("        };\n");
-    out.push_str("        if let Some(__err) = __err_opt {\n");
-    out.push_str("            let mut __witness: Vec<(String, String)> = vec![(\"seed\".to_string(), __seed.to_string())];\n");
-    for (var_name, generator) in &witness_pairs {
-        let name_lit = emit_str_expr(var_name);
-        let fmt_expr = match generator {
-            FuzzGenerator::Bytes { .. } => format!("__fmt_bytes(&{var_name})"),
-            _ => format!("format!(\"{{:?}}\", {var_name})"),
-        };
-        let _ = writeln!(
-            out,
-            "            __witness.push(({name_lit}.to_string(), {fmt_expr}));"
-        );
-    }
-    let _ = writeln!(
-        out,
-        "            __emit_result(\"fuzz\", {target_lit}, {label_lit}, {}, false, (__run_idx + 1) as usize, Some(&__err), &__witness);",
-        fz.line
-    );
-    out.push_str("            return;\n");
-    out.push_str("        }\n");
-    out.push_str("    }\n");
-    let _ = writeln!(
-        out,
-        "    __emit_result(\"fuzz\", {target_lit}, {label_lit}, {}, true, __plimsoll_total_runs as usize, None, &[]);",
-        fz.line
-    );
-    out.push_str("}\n");
-}
-
-fn emit_fuzz_var(out: &mut String, var_idx: usize, var_name: &str, generator: &FuzzGenerator) {
-    let _ = writeln!(
-        out,
-        "        let mut __rng_{var_idx} = __PlimsollRng::new(__seed ^ 0xA076_1D64_78BD_642Fu64 ^ ({var_idx}u64.wrapping_mul(0x9E37_79B9_7F4A_7C15u64)));"
-    );
-    match generator {
-        FuzzGenerator::Int { lo, hi, rust_ty } => {
-            let _ = writeln!(
-                out,
-                "        let {var_name}: {rust_ty} = __gen_i64(&mut __rng_{var_idx}, {lo}i64, {hi}i64, __run_idx) as {rust_ty};"
-            );
-        }
-        FuzzGenerator::Bytes { lo, hi, owned } => {
-            let _ = writeln!(
-                out,
-                "        let __owned_{var_name}: Vec<u8> = __gen_bytes(&mut __rng_{var_idx}, {lo}usize, {hi}usize, __run_idx);"
-            );
-            if *owned {
-                let _ = writeln!(out, "        let {var_name}: Vec<u8> = __owned_{var_name};");
-            } else {
-                let _ = writeln!(
-                    out,
-                    "        let {var_name}: &[u8] = __owned_{var_name}.as_slice();"
-                );
-            }
-        }
-        FuzzGenerator::Ascii { lo, hi, owned } => {
-            let _ = writeln!(
-                out,
-                "        let __owned_{var_name}: String = __gen_ascii(&mut __rng_{var_idx}, {lo}usize, {hi}usize, __run_idx);"
-            );
-            if *owned {
-                let _ = writeln!(out, "        let {var_name}: String = __owned_{var_name};");
-            } else {
-                let _ = writeln!(
-                    out,
-                    "        let {var_name}: &str = __owned_{var_name}.as_str();"
-                );
-            }
-        }
-        FuzzGenerator::Buf {
-            len_lo,
-            len_hi,
-            val_lo,
-            val_hi,
-            elem_ty,
-            owned,
-        } => {
-            let _ = writeln!(
-                out,
-                "        let __owned_{var_name}: Vec<{elem_ty}> = __gen_buf(&mut __rng_{var_idx}, {len_lo}usize, {len_hi}usize, {val_lo}i64, {val_hi}i64, __run_idx).into_iter().map(|v| v as {elem_ty}).collect();"
-            );
-            if *owned {
-                let _ = writeln!(
-                    out,
-                    "        let {var_name}: Vec<{elem_ty}> = __owned_{var_name};"
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "        let {var_name}: &[{elem_ty}] = __owned_{var_name}.as_slice();"
-                );
-            }
-        }
-        FuzzGenerator::Bool => {
-            let _ = writeln!(
-                out,
-                "        let {var_name}: bool = __gen_bool(&mut __rng_{var_idx}, __run_idx);"
-            );
-        }
+        _ => {}
     }
 }

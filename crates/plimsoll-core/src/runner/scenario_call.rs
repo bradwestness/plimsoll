@@ -38,7 +38,9 @@ pub fn parse_when(
     let raw_args = split_call_args(args_raw)?;
     let (inject_host, arg_offset) = resolve_host_injection(impl_fn, &raw_args, host_traits)?;
     let param_types = extract_param_types(impl_fn);
+    let param_names = extract_param_names(impl_fn);
     let mut emitted_args = Vec::new();
+    let mut emitted_param_names = Vec::new();
     for (idx, raw_arg) in raw_args.iter().enumerate() {
         if idx == 0
             && matches!(
@@ -51,6 +53,9 @@ pub fn parse_when(
         let param_idx = idx + arg_offset;
         let param_ty = param_types.get(param_idx).map_or("", String::as_str);
         emitted_args.push(coerce_arg_expr(raw_arg, param_ty)?);
+        if let Some(name) = param_names.get(param_idx) {
+            emitted_param_names.push(name.clone());
+        }
     }
     let return_type = match &impl_fn.sig.output {
         ReturnType::Default => "()".to_string(),
@@ -60,6 +65,8 @@ pub fn parse_when(
         callee: callee.to_string(),
         inject_host,
         args: emitted_args,
+        param_names: emitted_param_names,
+        given_checks: Vec::new(),
         return_type,
     })
 }
@@ -187,6 +194,21 @@ fn extract_param_types(impl_fn: &CollectedFn) -> Vec<String> {
         .map(|arg| match arg {
             FnArg::Receiver(_) => "self".to_string(),
             FnArg::Typed(pt) => type_to_compact_string(&pt.ty),
+        })
+        .collect()
+}
+
+fn extract_param_names(impl_fn: &CollectedFn) -> Vec<String> {
+    impl_fn
+        .sig
+        .inputs
+        .iter()
+        .map(|arg| match arg {
+            FnArg::Receiver(_) => "self".to_string(),
+            FnArg::Typed(pt) => match pt.pat.as_ref() {
+                syn::Pat::Ident(pi) => pi.ident.to_string(),
+                _ => "_".to_string(),
+            },
         })
         .collect()
 }

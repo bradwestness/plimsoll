@@ -3,9 +3,12 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runner::literals::expr_mentions_ident;
+use crate::spec::core03_syntax::{
+    parse_sequence_participants, parse_simulate_let, validate_scenario_then_clause,
+};
 use crate::spec::model::{
     SpecCase, SpecContract, SpecContractKind, SpecExampleTable, SpecFunction, SpecScenario,
-    SpecScenarioStep, SpecSequence, SpecStateMachine,
+    SpecScenarioStep, SpecSequence, SpecSimulateItem, SpecStateMachine,
 };
 use crate::spec::syntax::{
     is_table_separator, parse_fuzz_heading, parse_simulate_heading, split_table_row,
@@ -148,7 +151,7 @@ impl BodyState {
                 if let Some(body) = stripped.strip_prefix("- ").map(str::trim) {
                     if body.starts_with("Fault ") {
                         return Some(
-                            "'- Fault' directive is not supported by verifiedmark-rust/0.2"
+                            "'- Fault' directive is not supported by verifiedmark-rust/0.3"
                                 .to_string(),
                         );
                     }
@@ -157,6 +160,11 @@ impl BodyState {
                     {
                         if let Some(rest) = body.strip_prefix(prefix) {
                             let expr = unwrap_backticks(rest).unwrap_or_else(|| rest.trim());
+                            if kind == "then"
+                                && let Some(err) = validate_scenario_then_clause(expr)
+                            {
+                                return Some(err);
+                            }
                             if let Some(sc) = func.scenarios.last_mut() {
                                 sc.steps.push(SpecScenarioStep {
                                     kind: kind.to_string(),
@@ -188,7 +196,7 @@ impl BodyState {
                 }
                 None
             }
-            "simulate" => Self::parse_simulate_line(func, stripped),
+            "simulate" => Self::parse_simulate_line(func, stripped, line_no),
             _ if stripped.starts_with('|') => self.parse_table_line(func, stripped),
             _ if stripped.starts_with("- ") => {
                 match parse_contract_bullet(stripped[2..].trim(), line_no) {
@@ -202,13 +210,18 @@ impl BodyState {
         }
     }
 
-    fn parse_simulate_line(func: &mut SpecFunction, stripped: &str) -> Option<String> {
+    fn parse_simulate_line(
+        func: &mut SpecFunction,
+        stripped: &str,
+        line_no: usize,
+    ) -> Option<String> {
         let body = stripped.strip_prefix("- ").map(str::trim)?;
         let sim = func.simulate.last_mut()?;
         if let Some(rest) = body.strip_prefix("Given ") {
-            if !sim.properties.is_empty() {
+            if !sim.properties.is_empty() || !sim.bindings.is_empty() {
                 return Some(
-                    "Simulate '- Given' directives must appear before property bullets".to_string(),
+                    "Simulate '- Given' directives must appear before bindings and property bullets"
+                        .to_string(),
                 );
             }
             let Some(expr) = unwrap_backticks(rest) else {
@@ -229,13 +242,29 @@ impl BodyState {
         }
         if body.starts_with("Fault ") {
             return Some(
-                "'- Fault' directive is not supported by verifiedmark-rust/0.2".to_string(),
+                "'- Fault' directive is not supported by verifiedmark-rust/0.3".to_string(),
             );
         }
         let Some(prop) = unwrap_backticks(body) else {
             return Some("Simulate property bullet must be backtick-delimited".to_string());
         };
-        sim.properties.push(prop.to_string());
+        match parse_simulate_let(prop, line_no) {
+            Ok(Some(binding)) => {
+                if sim.bindings.iter().any(|b| b.name == binding.name) {
+                    return Some(format!(
+                        "duplicate Simulate 'let' binding '{}'",
+                        binding.name
+                    ));
+                }
+                sim.bindings.push(binding.clone());
+                sim.items.push(SpecSimulateItem::Binding(binding));
+            }
+            Ok(None) => {
+                sim.properties.push(prop.to_string());
+                sim.items.push(SpecSimulateItem::Property(prop.to_string()));
+            }
+            Err(msg) => return Some(msg),
+        }
         None
     }
 
@@ -320,17 +349,27 @@ impl BodyState {
             let label = std::mem::take(&mut self.sub_seq_label);
             let seed = self.sub_seq_seed.take();
             self.cur_sub.clear();
-            FenceOutcome::Sequence(SpecSequence {
-                label,
-                mermaid: content.to_string(),
-                seed,
-            })
+            let (participants, errs) = parse_sequence_participants(content);
+            FenceOutcome::Sequence(
+                SpecSequence {
+                    label,
+                    mermaid: content.to_string(),
+                    seed,
+                    participants,
+                },
+                errs,
+            )
         } else if section == "sequence" || section.starts_with("sequence:") {
-            FenceOutcome::Sequence(SpecSequence {
-                label: seq_label.to_string(),
-                mermaid: content.to_string(),
-                seed: seq_seed,
-            })
+            let (participants, errs) = parse_sequence_participants(content);
+            FenceOutcome::Sequence(
+                SpecSequence {
+                    label: seq_label.to_string(),
+                    mermaid: content.to_string(),
+                    seed: seq_seed,
+                    participants,
+                },
+                errs,
+            )
         } else if section == "topology" {
             FenceOutcome::Topology(content.to_string())
         } else {
@@ -371,8 +410,8 @@ pub enum FenceOutcome {
     None,
     /// Parsed a Mermaid `stateDiagram-v2` (bool = bind to enclosing function).
     StateMachine(SpecStateMachine, bool),
-    /// Parsed a Mermaid `sequenceDiagram`.
-    Sequence(SpecSequence),
+    /// Parsed a Mermaid `sequenceDiagram` along with any participant parse errors.
+    Sequence(SpecSequence, Vec<String>),
     /// Parsed a Mermaid `## Topology` flowchart.
     Topology(String),
 }

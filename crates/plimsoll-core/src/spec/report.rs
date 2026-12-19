@@ -1,13 +1,23 @@
-//! Canonical `verifiedmark-report/0.2` report, diagnostic, witness, and validation types.
+//! Canonical `verifiedmark-report/0.3` report, diagnostic, witness, and validation types.
 
 use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+pub use crate::spec::evidence::{
+    ArtifactBinding, EffectivePermissions, EffectivePolicy, VerificationEvidence,
+};
+use crate::spec::evidence::{
+    is_valid_profile_id, validate_diagnostic, validate_digests, validate_evidence_list,
+};
 use crate::{PROFILE_ID, REPORT_SCHEMA_VERSION};
 
-/// The 11 normative VerifiedMark Core `v0.2` verification pipeline stages (`SPEC.md` §12).
+/// Report schema versions accepted by [`VerifyReport::validate`] (`ORACLE.md` §1).
+pub const SUPPORTED_REPORT_SCHEMA_VERSIONS: &[&str] =
+    &["verifiedmark-report/0.2", "verifiedmark-report/0.3"];
+
+/// The 11 normative VerifiedMark Core `v0.3` verification pipeline stages (`SPEC.md` §12).
 pub const CANONICAL_STAGES: &[&str] = &[
     "parse",
     "dependencies",
@@ -306,13 +316,13 @@ pub struct VerifySummary {
     pub mutation_completeness: Option<CompletenessMetric>,
 }
 
-/// Canonical `verifiedmark-report/0.2` verification report.
+/// Canonical `verifiedmark-report/0.3` verification report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyReport {
-    /// Always `"verifiedmark-report/0.2"`.
+    /// Always `"verifiedmark-report/0.3"` (or `"verifiedmark-report/0.2"` for frozen v0.2 reports).
     pub schema_version: String,
-    /// Profile identifier (`"verifiedmark-rust/0.2"`).
+    /// Profile identifier (`"verifiedmark-rust/0.3"`).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub profile: String,
     /// Optional implementing verifier identity.
@@ -338,6 +348,9 @@ pub struct VerifyReport {
     /// (`sha256:<64 hex>` or `blake3:<64 hex>`) for cross-profile `## Imports` attestation.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub digests: Option<BTreeMap<String, String>>,
+    /// Optional structured per-subject federation evidence records (`SPEC.md` §10.4).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<Vec<VerificationEvidence>>,
     /// Open extension bag for profile- or tool-specific telemetry.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub extensions: Option<BTreeMap<String, Value>>,
@@ -358,6 +371,7 @@ impl VerifyReport {
             diagnostics: vec![Diagnostic::error("tool", msg)],
             reports: None,
             digests: None,
+            evidence: None,
             extensions: None,
         }
     }
@@ -372,13 +386,19 @@ impl VerifyReport {
             .unwrap_or(0)
     }
 
-    /// Validates this report against `verifiedmark-report/0.2` structural and semantic rules (`ORACLE.md` §1.3).
+    /// Validates this report against `verifiedmark-report/0.3` (and frozen `0.2`) rules (`ORACLE.md` §1.3).
     pub fn validate(&self) -> Result<(), String> {
-        if self.schema_version != REPORT_SCHEMA_VERSION {
+        if !SUPPORTED_REPORT_SCHEMA_VERSIONS.contains(&self.schema_version.as_str()) {
             return Err(format!(
-                "invalid schema_version '{}'; expected '{REPORT_SCHEMA_VERSION}'",
-                self.schema_version
+                "invalid schema_version '{}'; expected one of {:?}",
+                self.schema_version, SUPPORTED_REPORT_SCHEMA_VERSIONS
             ));
+        }
+        if !self.profile.is_empty() && !is_valid_profile_id(&self.profile) {
+            return Err(format!("invalid profile identifier '{}'", self.profile));
+        }
+        if self.schema_version == "verifiedmark-report/0.2" && self.evidence.is_some() {
+            return Err("'evidence' is only supported in verifiedmark-report/0.3".into());
         }
         if !self.stage.is_empty() && self.stage != "ok" && !is_valid_diagnostic_stage(&self.stage) {
             return Err(format!("invalid top-level stage '{}'", self.stage));
@@ -436,60 +456,9 @@ impl VerifyReport {
         if let Some(digests) = &self.digests {
             validate_digests(digests)?;
         }
+        if let Some(evidence) = &self.evidence {
+            validate_evidence_list(evidence)?;
+        }
         Ok(())
     }
-}
-
-fn is_valid_content_digest(value: &str) -> bool {
-    let hex = value
-        .strip_prefix("sha256:")
-        .or_else(|| value.strip_prefix("blake3:"));
-    hex.is_some_and(|h| h.len() == 64 && h.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')))
-}
-
-fn validate_digests(digests: &BTreeMap<String, String>) -> Result<(), String> {
-    for (path, digest) in digests {
-        if path.is_empty() {
-            return Err("digests keys must be non-empty strings".into());
-        }
-        if !is_valid_content_digest(digest) {
-            return Err(format!(
-                "digests['{path}'] must match 'sha256:<64 hex>' or 'blake3:<64 hex>'"
-            ));
-        }
-    }
-    Ok(())
-}
-
-fn validate_diagnostic(d: &Diagnostic) -> Result<(), String> {
-    if !is_valid_diagnostic_stage(&d.stage) {
-        return Err(format!("invalid diagnostic stage '{}'", d.stage));
-    }
-    if d.message.is_empty() {
-        return Err("diagnostic message must be non-empty".into());
-    }
-    for (name, val) in [
-        ("line", d.line),
-        ("column", d.column),
-        ("end_line", d.end_line),
-        ("end_column", d.end_column),
-    ] {
-        if val == Some(0) {
-            return Err(format!("diagnostic {name} must be >= 1"));
-        }
-    }
-    if let (Some(line), Some(end_line)) = (d.line, d.end_line)
-        && end_line < line
-    {
-        return Err(format!(
-            "diagnostic end_line ({end_line}) must be >= line ({line})"
-        ));
-    }
-    if let Some(w) = &d.witness
-        && let Some(kind) = &w.kind
-        && !VALID_WITNESS_KINDS.contains(&kind.as_str())
-    {
-        return Err(format!("invalid witness.kind '{kind}'"));
-    }
-    Ok(())
 }

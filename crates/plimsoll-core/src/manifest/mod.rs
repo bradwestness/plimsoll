@@ -9,6 +9,7 @@ pub mod compose;
 pub mod crate_audit;
 pub mod deps_audit;
 pub(crate) mod digests;
+pub(crate) mod evidence_check;
 pub mod imports;
 pub mod toml_mini;
 mod toml_parser;

@@ -1,12 +1,13 @@
-//! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.2`).
+//! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.3`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
 use serde::{Deserialize, Serialize};
 
 pub use crate::spec::report::{
-    CANONICAL_STAGES, CompletenessMetric, Diagnostic, Severity, ToolInfo, VerifyReport,
-    VerifySummary, Witness, is_canonical_stage, is_valid_diagnostic_stage,
+    ArtifactBinding, CANONICAL_STAGES, CompletenessMetric, Diagnostic, EffectivePermissions,
+    EffectivePolicy, Severity, ToolInfo, VerificationEvidence, VerifyReport, VerifySummary,
+    Witness, is_canonical_stage, is_valid_diagnostic_stage,
 };
 
 /// Classification of a VerifiedMark document.
@@ -281,6 +282,26 @@ pub struct SpecFuzz {
     pub properties: Vec<String>,
 }
 
+/// Immutable `let <ident> = <expr>` binding inside a `#### Simulate` block (`SPEC.md` §8.5).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecSimulateBinding {
+    /// Local binding identifier (must not be `result`).
+    pub name: String,
+    /// Initializer expression evaluated once per seed.
+    pub expression: String,
+    /// 1-based line number of the binding bullet.
+    pub line: usize,
+}
+
+/// Lexical item inside a `#### Simulate` block (binding or property, evaluated in order).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpecSimulateItem {
+    /// Immutable local `let` binding.
+    Binding(SpecSimulateBinding),
+    /// Boolean property assertion.
+    Property(String),
+}
+
 /// Multi-seed `#### Simulate` specification.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecSimulate {
@@ -291,8 +312,14 @@ pub struct SpecSimulate {
     /// Optional `- Given` virtual host pre-state clauses applied before each seed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub given: Vec<String>,
+    /// Optional immutable `let <ident> = <expr>` bindings evaluated once per seed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub bindings: Vec<SpecSimulateBinding>,
     /// Properties asserted on every seed.
     pub properties: Vec<String>,
+    /// Lexical sequence of bindings and properties for exact evaluation order.
+    #[serde(skip)]
+    pub items: Vec<SpecSimulateItem>,
 }
 
 /// Function declared under `## Behavior`, `## Interface`, or `## Tests`.
@@ -340,6 +367,15 @@ pub struct SpecStateMachine {
     pub rejected_variant: Option<String>,
 }
 
+/// Explicit participant/actor declaration inside a Mermaid `sequenceDiagram` (`SPEC.md` §9.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpecSequenceParticipant {
+    /// Participant alias identifier.
+    pub alias: String,
+    /// Optional bound workspace/module target (`participant <Alias> as <target>`).
+    pub target: Option<String>,
+}
+
 /// Mermaid `sequenceDiagram` block.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SpecSequence {
@@ -350,6 +386,9 @@ pub struct SpecSequence {
     /// Optional deterministic seed.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub seed: Option<u64>,
+    /// Explicit `participant` / `actor` declarations parsed from the Mermaid diagram.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub participants: Vec<SpecSequenceParticipant>,
 }
 
 /// Negative verification test assertion (`## Expect Failure`).

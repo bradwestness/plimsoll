@@ -6,7 +6,8 @@ use crate::runner::codegen::emit_given_step;
 use crate::runner::literals::emit_str_expr;
 use crate::runner::prelude::HARNESS_PRELUDE;
 use crate::runner::sim_runtime::{LocalHostTrait, emit_host_trait_bridges};
-use crate::runner::simulate_ast::ParsedSimulate;
+use crate::runner::simulate_ast::{ParsedSimulate, SimulateItem};
+use crate::spec::syntax::is_valid_ident;
 
 /// Generates a standalone Stage 9 `#### Simulate` harness binary with first-seed replay determinism.
 pub fn generate_simulate_harness(
@@ -43,24 +44,39 @@ fn emit_simulate_fn(out: &mut String, idx: usize, sim: &ParsedSimulate) {
     for (g_idx, step) in sim.given.iter().enumerate() {
         emit_given_step(out, g_idx + 1, step);
     }
-    for prop in &sim.properties {
-        let raw_lit = emit_str_expr(&prop.raw);
-        if let Some((lhs, op, rhs)) = &prop.comparison {
-            let _ = writeln!(out, "            let __lhs = ({lhs});");
-            let _ = writeln!(out, "            let __rhs = ({rhs});");
-            out.push_str("            __trace.push(format!(\"{:?}\", __lhs));\n");
-            let _ = writeln!(
-                out,
-                "            if !(__lhs {op} __rhs) {{ return Err(format!(\"simulate property failed on seed {{}}: {{}} (lhs={{:?}}, rhs={{:?}})\", __seed, {raw_lit}, __lhs, __rhs)); }}"
-            );
-        } else {
-            let expr = &prop.rust_expr;
-            let _ = writeln!(out, "            let __ok: bool = ({expr});");
-            out.push_str("            __trace.push(__ok.to_string());\n");
-            let _ = writeln!(
-                out,
-                "            if !__ok {{ return Err(format!(\"simulate property failed on seed {{}}: {{}}\", __seed, {raw_lit})); }}"
-            );
+    for item in &sim.items {
+        match item {
+            SimulateItem::Binding(b) => {
+                let name = &b.name;
+                let expr = &b.rust_expr;
+                let _ = writeln!(out, "            let {name} = ({expr});");
+                let _ = writeln!(
+                    out,
+                    "            __trace.push(format!(\"{{:?}}\", &{name}));"
+                );
+            }
+            SimulateItem::Property(prop) => {
+                let raw_lit = emit_str_expr(&prop.raw);
+                if let Some((lhs, op, rhs)) = &prop.comparison {
+                    let lhs_ref = emit_borrow_expr(lhs);
+                    let rhs_ref = emit_borrow_expr(rhs);
+                    let _ = writeln!(out, "            let __lhs = {lhs_ref};");
+                    let _ = writeln!(out, "            let __rhs = {rhs_ref};");
+                    out.push_str("            __trace.push(format!(\"{:?}\", __lhs));\n");
+                    let _ = writeln!(
+                        out,
+                        "            if !(*__lhs {op} *__rhs) {{ return Err(format!(\"simulate property failed on seed {{}}: {{}} (lhs={{:?}}, rhs={{:?}})\", __seed, {raw_lit}, __lhs, __rhs)); }}"
+                    );
+                } else {
+                    let expr = &prop.rust_expr;
+                    let _ = writeln!(out, "            let __ok: bool = ({expr});");
+                    out.push_str("            __trace.push(__ok.to_string());\n");
+                    let _ = writeln!(
+                        out,
+                        "            if !__ok {{ return Err(format!(\"simulate property failed on seed {{}}: {{}}\", __seed, {raw_lit})); }}"
+                    );
+                }
+            }
         }
     }
     out.push_str("            Ok(())\n");
@@ -119,4 +135,13 @@ fn emit_simulate_fn(out: &mut String, idx: usize, sim: &ParsedSimulate) {
         sim.line
     );
     out.push_str("}\n");
+}
+
+fn emit_borrow_expr(expr: &str) -> String {
+    let t = expr.trim();
+    if !t.is_empty() && t.split('.').all(is_valid_ident) {
+        format!("&{t}")
+    } else {
+        format!("&({t})")
+    }
 }

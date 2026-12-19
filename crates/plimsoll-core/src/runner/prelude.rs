@@ -158,14 +158,18 @@ fn __fmt_bytes<T: __PlimsollBytes + ?Sized>(v: &T) -> String {
     s
 }
 
-fn __panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
+fn __panic_msg_opt(payload: Box<dyn std::any::Any + Send>) -> Option<String> {
     if let Some(s) = payload.downcast_ref::<&str>() {
-        (*s).to_string()
+        Some((*s).to_string())
     } else if let Some(s) = payload.downcast_ref::<String>() {
-        s.clone()
+        Some(s.clone())
     } else {
-        "non-string panic".to_string()
+        None
     }
+}
+
+fn __panic_msg(payload: Box<dyn std::any::Any + Send>) -> String {
+    __panic_msg_opt(payload).unwrap_or_else(|| "non-string panic".to_string())
 }
 
 fn __json_escape(s: &str) -> String {

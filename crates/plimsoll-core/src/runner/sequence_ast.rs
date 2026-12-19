@@ -6,6 +6,7 @@ use crate::analyzer::ParsedModule;
 use crate::runner::literals::parse_exact_bytes_literal;
 use crate::runner::scenario_ast::{HostInjection, WhenStep};
 use crate::runner::scenario_call::parse_when;
+use crate::runner::sequence_bind::{extract_receiver_aliases, resolve_provider_by_target};
 use crate::runner::sequence_qualify::{parse_return_expect, qualify_call_args};
 use crate::spec::SpecSequence;
 
@@ -16,8 +17,10 @@ pub struct SequenceModuleProvider {
     pub crate_alias: String,
     /// Display name for diagnostics.
     pub display_name: String,
-    /// Normalized participant names that explicitly match this provider.
-    pub aliases: BTreeSet<String>,
+    /// Exact normalized module paths / spec names / import aliases matching this provider.
+    pub exact_keys: BTreeSet<String>,
+    /// Normalized filename stems matching this provider when unambiguous.
+    pub stem_keys: BTreeSet<String>,
     /// Parsed Rust module metadata (functions, enums, structs).
     pub module: ParsedModule,
     /// Local host traits discovered in this provider.
@@ -43,6 +46,8 @@ pub enum SequenceReturnExpect {
 pub enum SequenceStep {
     /// `Caller->>Callee: fn(args...)`
     Call {
+        /// Unique 1-based call ID within the sequence.
+        call_id: usize,
         /// Caller participant ID.
         caller: String,
         /// Callee participant ID.
@@ -60,6 +65,8 @@ pub enum SequenceStep {
     },
     /// `Callee-->>Caller: <expected | _ | any>`
     ReturnCheck {
+        /// Matching call ID popped from the active call stack.
+        call_id: usize,
         /// Expected return assertion.
         expect: SequenceReturnExpect,
     },
@@ -92,7 +99,8 @@ pub fn parse_sequence(
     } else {
         seq.label.trim().to_string()
     };
-    let mut state = SeqParseState::new(label, providers);
+    let receiver_count = extract_receiver_aliases(&seq.mermaid).len();
+    let mut state = SeqParseState::new(label, providers, receiver_count);
     for (idx, raw) in seq.mermaid.lines().enumerate() {
         state.process_line(raw.trim(), idx + 1)?;
     }
@@ -102,24 +110,28 @@ pub fn parse_sequence(
 struct SeqParseState<'a> {
     label: String,
     providers: &'a [SequenceModuleProvider],
+    receiver_count: usize,
     saw_header: bool,
     participants: BTreeMap<String, Option<String>>,
     bindings: BTreeMap<String, usize>,
     steps: Vec<SequenceStep>,
-    pending_call: Option<(String, String, usize, String)>,
+    pending_calls: Vec<(String, String, usize, String, usize)>,
+    next_call_id: usize,
     has_any_call: bool,
 }
 
 impl<'a> SeqParseState<'a> {
-    fn new(label: String, providers: &'a [SequenceModuleProvider]) -> Self {
+    fn new(label: String, providers: &'a [SequenceModuleProvider], receiver_count: usize) -> Self {
         Self {
             label,
             providers,
+            receiver_count,
             saw_header: false,
             participants: BTreeMap::new(),
             bindings: BTreeMap::new(),
             steps: Vec::new(),
-            pending_call: None,
+            pending_calls: Vec::new(),
+            next_call_id: 0,
             has_any_call: false,
         }
     }
@@ -159,11 +171,9 @@ impl<'a> SeqParseState<'a> {
     fn handle_participant(&mut self, rest: &str, line_no: usize) -> Result<(), String> {
         let (id, alias) = parse_participant_decl(rest)
             .map_err(|e| format!("Sequence '{}' line {line_no}: {e}", self.label))?;
-        if let Some(prev) = self.participants.insert(id.clone(), alias.clone())
-            && prev != alias
-        {
+        if self.participants.insert(id.clone(), alias).is_some() {
             return Err(format!(
-                "Sequence '{}' line {line_no}: conflicting duplicate participant '{id}'",
+                "Sequence '{}' line {line_no}: duplicate sequence participant alias '{id}'",
                 self.label
             ));
         }
@@ -186,21 +196,30 @@ impl<'a> SeqParseState<'a> {
     fn handle_return(&mut self, lhs: &str, rhs: &str, line_no: usize) -> Result<(), String> {
         let (from_p, to_p, val_raw) = parse_arrow_parts(lhs, rhs)
             .map_err(|e| format!("Sequence '{}' line {line_no}: {e}", self.label))?;
-        let Some((orig_sender, orig_target, prov_idx, ret_ty)) = self.pending_call.take() else {
+        let Some(pos) =
+            self.pending_calls
+                .iter()
+                .rposition(|(orig_sender, orig_target, _, _, _)| {
+                    from_p == orig_target && to_p == orig_sender
+                })
+        else {
+            if let Some((orig_sender, orig_target, _, _, _)) = self.pending_calls.last() {
+                return Err(format!(
+                    "Sequence '{}' line {line_no}: return arrow '{from_p}-->>{to_p}' does not match call '{orig_sender}->>{orig_target}'",
+                    self.label
+                ));
+            }
             return Err(format!(
                 "Sequence '{}' line {line_no}: return arrow '{from_p}-->>{to_p}' has no matching preceding call",
                 self.label
             ));
         };
-        if from_p != orig_target || to_p != orig_sender {
-            return Err(format!(
-                "Sequence '{}' line {line_no}: return arrow '{from_p}-->>{to_p}' does not match call '{orig_sender}->>{orig_target}'",
-                self.label
-            ));
-        }
+        let (_, _, prov_idx, ret_ty, call_id) = self.pending_calls.remove(pos);
+        self.pending_calls.truncate(pos);
         let expect = parse_return_expect(val_raw, &ret_ty, &self.providers[prov_idx])
             .map_err(|e| format!("Sequence '{}' line {line_no}: {e}", self.label))?;
-        self.steps.push(SequenceStep::ReturnCheck { expect });
+        self.steps
+            .push(SequenceStep::ReturnCheck { call_id, expect });
         Ok(())
     }
 
@@ -209,11 +228,12 @@ impl<'a> SeqParseState<'a> {
             .map_err(|e| format!("Sequence '{}' line {line_no}: {e}", self.label))?;
         let (fn_name, args_raw) = split_fn_call(call_raw)
             .map_err(|e| format!("Sequence '{}' line {line_no}: {e}", self.label))?;
-        let alias_opt = self.participants.get(callee_p).and_then(Clone::clone);
+        let target_opt = self.participants.get(callee_p).and_then(Clone::clone);
         let prov_idx = bind_participant(
             callee_p,
-            alias_opt.as_deref(),
+            target_opt.as_deref(),
             fn_name,
+            self.receiver_count,
             self.providers,
             &mut self.bindings,
         )
@@ -229,6 +249,7 @@ impl<'a> SeqParseState<'a> {
             inject_host,
             args,
             return_type,
+            ..
         } = when
         else {
             return Err(format!(
@@ -236,14 +257,18 @@ impl<'a> SeqParseState<'a> {
                 self.label
             ));
         };
+        self.next_call_id += 1;
+        let call_id = self.next_call_id;
         self.has_any_call = true;
-        self.pending_call = Some((
+        self.pending_calls.push((
             caller.to_string(),
             callee_p.to_string(),
             prov_idx,
             return_type.clone(),
+            call_id,
         ));
         self.steps.push(SequenceStep::Call {
+            call_id,
             caller: caller.to_string(),
             callee_participant: callee_p.to_string(),
             crate_alias: prov.crate_alias.clone(),
@@ -268,7 +293,6 @@ impl<'a> SeqParseState<'a> {
                 self.label
             ));
         }
-        validate_participant_export_uniqueness(&self.label, &self.bindings, self.providers)?;
         Ok(ParsedSequence {
             label: self.label,
             seed,
@@ -277,31 +301,11 @@ impl<'a> SeqParseState<'a> {
     }
 }
 
-fn validate_participant_export_uniqueness(
-    label: &str,
-    bindings: &BTreeMap<String, usize>,
-    providers: &[SequenceModuleProvider],
-) -> Result<(), String> {
-    let mut by_provider: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-    for (p, &idx) in bindings {
-        by_provider.entry(idx).or_default().push(p.as_str());
-    }
-    for (idx, names) in by_provider {
-        if names.len() > 1 {
-            return Err(format!(
-                "Sequence '{label}': multiple participants ({}) ambiguously bind to module '{}'",
-                names.join(", "),
-                providers[idx].display_name
-            ));
-        }
-    }
-    Ok(())
-}
-
 fn bind_participant(
     participant: &str,
-    alias: Option<&str>,
+    target: Option<&str>,
     fn_name: &str,
+    receiver_count: usize,
     providers: &[SequenceModuleProvider],
     bindings: &mut BTreeMap<String, usize>,
 ) -> Result<usize, String> {
@@ -316,66 +320,31 @@ fn bind_participant(
         return Ok(bound_idx);
     }
 
-    let p_norm = normalize_ident(participant);
-    let a_norm = alias.map(normalize_ident);
-    let explicit: Vec<usize> = providers
-        .iter()
-        .enumerate()
-        .filter(|(_, prov)| {
-            prov.aliases.contains(&p_norm)
-                || a_norm.as_ref().is_some_and(|a| prov.aliases.contains(a))
-        })
-        .map(|(i, _)| i)
-        .collect();
-
-    if explicit.len() > 1 {
-        let names: Vec<&str> = explicit
-            .iter()
-            .map(|&i| providers[i].display_name.as_str())
-            .collect();
+    let idx = if let Some(target_mod) = target {
+        resolve_provider_by_target(target_mod, providers)?
+    } else if receiver_count >= 2 {
         return Err(format!(
-            "ambiguous participant '{participant}': matches multiple modules ({})",
-            names.join(", ")
+            "multi-receiver sequence requires explicit 'participant {participant} as <workspace/module>' binding"
         ));
-    }
-    if let Some(&idx) = explicit.first() {
-        let prov = &providers[idx];
-        if !prov.module.functions.get(fn_name).is_some_and(|f| f.is_pub) {
+    } else {
+        // Core 0.3 §9.2: a single unbound receiver addresses the local module implicitly.
+        if providers.is_empty() {
             return Err(format!(
-                "participant '{participant}' (bound to '{}') does not export function '{fn_name}'",
-                prov.display_name
+                "participant '{participant}' callee '{fn_name}' has no local module"
             ));
         }
-        bindings.insert(participant.to_string(), idx);
-        return Ok(idx);
-    }
+        0
+    };
 
-    let exporters: Vec<usize> = providers
-        .iter()
-        .enumerate()
-        .filter(|(_, prov)| prov.module.functions.get(fn_name).is_some_and(|f| f.is_pub))
-        .map(|(i, _)| i)
-        .collect();
-    match exporters.len() {
-        0 => Err(format!(
-            "participant '{participant}' callee '{fn_name}' not found in any bound module"
-        )),
-        1 => {
-            let idx = exporters[0];
-            bindings.insert(participant.to_string(), idx);
-            Ok(idx)
-        }
-        _ => {
-            let names: Vec<&str> = exporters
-                .iter()
-                .map(|&i| providers[i].display_name.as_str())
-                .collect();
-            Err(format!(
-                "ambiguous export '{fn_name}' on participant '{participant}': exported by multiple modules ({}); name participants to match their module",
-                names.join(", ")
-            ))
-        }
+    let prov = &providers[idx];
+    if !prov.module.functions.get(fn_name).is_some_and(|f| f.is_pub) {
+        return Err(format!(
+            "participant '{participant}' (bound to '{}') does not export function '{fn_name}'",
+            prov.display_name
+        ));
     }
+    bindings.insert(participant.to_string(), idx);
+    Ok(idx)
 }
 
 fn strip_participant_decl(line: &str) -> Option<&str> {

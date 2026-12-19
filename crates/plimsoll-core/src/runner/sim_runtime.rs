@@ -225,6 +225,7 @@ pub mod sim {
         db: BTreeMap<String, Vec<u8>>,
         http_routes: BTreeMap<(String, String), HttpStub>,
         http_calls: Vec<RecordedHttpCall>,
+        unmocked_http_calls: usize,
     }
 
     impl SimHost {
@@ -238,6 +239,7 @@ pub mod sim {
                 db: BTreeMap::new(),
                 http_routes: BTreeMap::new(),
                 http_calls: Vec::new(),
+                unmocked_http_calls: 0,
             }
         }
 
@@ -325,11 +327,15 @@ pub mod sim {
             match self.http_routes.get(&(verb.clone(), url.to_string())) {
                 Some(HttpStub::Response(resp)) => Ok(resp.clone()),
                 Some(HttpStub::Timeout) => Err(format!("virtual HTTP timeout: {verb} {url}")),
-                None => Err(format!("unmocked virtual HTTP route: {verb} {url}")),
+                None => {
+                    self.unmocked_http_calls = self.unmocked_http_calls.saturating_add(1);
+                    Err(format!("unmocked virtual HTTP route: {verb} {url}"))
+                }
             }
         }
 
         pub fn http_calls(&self) -> &[RecordedHttpCall] { &self.http_calls }
+        pub fn unmocked_http_count(&self) -> usize { self.unmocked_http_calls }
     }
 
     pub fn parse_rfc3339_utc_millis(ts: &str) -> Result<i64, String> {

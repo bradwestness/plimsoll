@@ -9,7 +9,27 @@ use crate::runner::literals::{
 };
 use crate::runner::scenario_ast::{GivenStep, HostParamKind, parse_given};
 use crate::runner::scenario_call::classify_host_param;
-use crate::spec::{SpecFunction, SpecSimulate};
+use crate::spec::{SpecFunction, SpecSimulate, SpecSimulateItem};
+
+/// An immutable `let <ident> = <expr>` binding inside a `#### Simulate` block (`SPEC.md` §8.5).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SimulateBinding {
+    /// Local binding identifier.
+    pub name: String,
+    /// Original Markdown initializer text.
+    pub raw: String,
+    /// Translated Rust initializer expression (with host arguments injected where needed).
+    pub rust_expr: String,
+}
+
+/// Lexical item inside a validated `#### Simulate` block.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SimulateItem {
+    /// Immutable local `let` binding evaluated once per seed.
+    Binding(SimulateBinding),
+    /// Boolean property assertion evaluated on each seed.
+    Property(SimulateProperty),
+}
 
 /// A single validated property inside a `#### Simulate` block.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,6 +58,8 @@ pub struct ParsedSimulate {
     pub seed_start: u64,
     /// Validated `- Given` virtual host pre-state clauses applied before each seed.
     pub given: Vec<GivenStep>,
+    /// Validated lexical sequence of `let` bindings and property assertions evaluated on each seed.
+    pub items: Vec<SimulateItem>,
     /// Validated property assertions evaluated on each seed.
     pub properties: Vec<SimulateProperty>,
 }
@@ -76,25 +98,66 @@ pub fn parse_simulate_block(
         given.push(step);
     }
 
-    let mut properties = Vec::with_capacity(sim.properties.len());
-    for raw_prop in &sim.properties {
-        if expr_mentions_ident(raw_prop, "result") {
-            return Err(format!(
-                "Simulate property '{raw_prop}' for '{}' should call the target function explicitly",
-                spec_fn.name
-            ));
+    let raw_items: Vec<SpecSimulateItem> = if sim.items.is_empty() {
+        let mut combined = Vec::with_capacity(sim.bindings.len() + sim.properties.len());
+        for b in &sim.bindings {
+            combined.push(SpecSimulateItem::Binding(b.clone()));
         }
-        let translated = translate_core_expr_to_rust(raw_prop)?;
-        let injected = inject_host_args_in_expr(&translated, module, host_traits)?;
-        let parsed_expr = syn::parse_str::<syn::Expr>(&injected).map_err(|err| {
-            format!("invalid Simulate property '{raw_prop}' (lowered '{injected}'): {err}")
-        })?;
-        let comparison = split_top_level_comparison(&injected, &parsed_expr);
-        properties.push(SimulateProperty {
-            raw: raw_prop.clone(),
-            rust_expr: injected,
-            comparison,
-        });
+        for p in &sim.properties {
+            combined.push(SpecSimulateItem::Property(p.clone()));
+        }
+        combined
+    } else {
+        sim.items.clone()
+    };
+
+    let mut items = Vec::with_capacity(raw_items.len());
+    let mut properties = Vec::with_capacity(sim.properties.len());
+    for item in raw_items {
+        match item {
+            SpecSimulateItem::Binding(b) => {
+                if expr_mentions_ident(&b.expression, "result") {
+                    return Err(format!(
+                        "Simulate binding '{}' for '{}' must not reference reserved identifier 'result'",
+                        b.name, spec_fn.name
+                    ));
+                }
+                let translated = translate_core_expr_to_rust(&b.expression)?;
+                let injected = inject_host_args_in_expr(&translated, module, host_traits)?;
+                syn::parse_str::<syn::Expr>(&injected).map_err(|err| {
+                    format!(
+                        "invalid Simulate binding 'let {} = {}' (lowered '{injected}'): {err}",
+                        b.name, b.expression
+                    )
+                })?;
+                items.push(SimulateItem::Binding(SimulateBinding {
+                    name: b.name,
+                    raw: b.expression,
+                    rust_expr: injected,
+                }));
+            }
+            SpecSimulateItem::Property(raw_prop) => {
+                if expr_mentions_ident(&raw_prop, "result") {
+                    return Err(format!(
+                        "Simulate property '{raw_prop}' for '{}' should call the target function explicitly",
+                        spec_fn.name
+                    ));
+                }
+                let translated = translate_core_expr_to_rust(&raw_prop)?;
+                let injected = inject_host_args_in_expr(&translated, module, host_traits)?;
+                let parsed_expr = syn::parse_str::<syn::Expr>(&injected).map_err(|err| {
+                    format!("invalid Simulate property '{raw_prop}' (lowered '{injected}'): {err}")
+                })?;
+                let comparison = split_top_level_comparison(&injected, &parsed_expr);
+                let prop = SimulateProperty {
+                    raw: raw_prop,
+                    rust_expr: injected,
+                    comparison,
+                };
+                properties.push(prop.clone());
+                items.push(SimulateItem::Property(prop));
+            }
+        }
     }
 
     Ok(ParsedSimulate {
@@ -104,6 +167,7 @@ pub fn parse_simulate_block(
         seeds: sim.seeds,
         seed_start: sim.seed_start,
         given,
+        items,
         properties,
     })
 }

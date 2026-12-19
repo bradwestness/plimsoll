@@ -12,8 +12,8 @@ use crate::pipeline::VerifyOptions;
 use crate::smt::registry::VerifiedRegistry;
 use crate::spec::syntax::is_safe_relative_path;
 use crate::spec::{
-    Diagnostic, DocumentKind, PermissionMode, SpecDocument, SpecImport, SpecPermissions,
-    parse_document,
+    Diagnostic, DocumentKind, OverflowMode, PermissionMode, SpecDocument, SpecImport,
+    SpecPermissions, parse_document,
 };
 
 /// Validates all `## Imports` entries declared in `owner_spec` at `stage = "dependencies"`.
@@ -58,6 +58,7 @@ pub(crate) fn verify_imports_with_ceiling(
         &owner_spec.imports,
         owner_spec.document_kind,
         ceiling,
+        owner_spec.limits.overflow,
         display,
         &ws_canon,
         opts,
@@ -74,6 +75,7 @@ fn verify_imports_recursive(
     imports: &[SpecImport],
     owner_kind: DocumentKind,
     ceiling: &SpecPermissions,
+    consumer_overflow: OverflowMode,
     display: &str,
     ws_canon: &Path,
     opts: &VerifyOptions,
@@ -84,7 +86,17 @@ fn verify_imports_recursive(
     let owner_dir = owner_spec_path.parent().unwrap_or_else(|| Path::new("."));
     for imp in imports {
         check_single_import(
-            owner_dir, owner_kind, ceiling, imp, display, ws_canon, opts, registry, active, diags,
+            owner_dir,
+            owner_kind,
+            ceiling,
+            consumer_overflow,
+            imp,
+            display,
+            ws_canon,
+            opts,
+            registry,
+            active,
+            diags,
         )?;
     }
     Ok(())
@@ -95,6 +107,7 @@ fn check_single_import(
     owner_dir: &Path,
     owner_kind: DocumentKind,
     ceiling: &SpecPermissions,
+    consumer_overflow: OverflowMode,
     imp: &SpecImport,
     display: &str,
     ws_canon: &Path,
@@ -115,6 +128,7 @@ fn check_single_import(
             &target_display,
             owner_kind,
             ceiling,
+            consumer_overflow,
             imp,
             display,
             ws_canon,
@@ -149,6 +163,7 @@ fn check_single_import(
         &target_spec.imports,
         target_spec.document_kind,
         &effective_ceiling,
+        target_spec.limits.overflow,
         &target_display,
         ws_canon,
         opts,
@@ -254,6 +269,7 @@ fn check_foreign_import(
     target_display: &str,
     owner_kind: DocumentKind,
     ceiling: &SpecPermissions,
+    consumer_overflow: OverflowMode,
     imp: &SpecImport,
     display: &str,
     ws_canon: &Path,
@@ -262,11 +278,12 @@ fn check_foreign_import(
     active: &mut BTreeSet<PathBuf>,
     diags: &mut Vec<Diagnostic>,
 ) -> Result<(), PlimsollError> {
-    let Some(meta) = verify_foreign_receipt(
+    let Some((meta, ev_perms)) = verify_foreign_receipt(
         target_canon,
         imp,
         display,
         ws_canon,
+        consumer_overflow,
         opts.attestations_path.as_deref(),
         diags,
     )?
@@ -274,8 +291,12 @@ fn check_foreign_import(
         return Ok(());
     };
     let prev_diags = diags.len();
+    let effective_ceiling = check_import_capabilities(ceiling, &ev_perms, imp, display, diags);
+    if diags.len() > prev_diags {
+        return Ok(());
+    }
     let effective_ceiling =
-        check_import_capabilities(ceiling, &meta.permissions, imp, display, diags);
+        check_import_capabilities(&effective_ceiling, &meta.permissions, imp, display, diags);
     if diags.len() > prev_diags {
         return Ok(());
     }
@@ -285,6 +306,7 @@ fn check_foreign_import(
         &meta.imports,
         owner_kind,
         &effective_ceiling,
+        consumer_overflow,
         target_display,
         ws_canon,
         opts,
