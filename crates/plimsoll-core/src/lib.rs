@@ -6,12 +6,14 @@
 //! - [`smt`] — Contract parser, `syn` → SMT-LIB2 lowerer, Mermaid `stateDiagram-v2` FSM prover,
 //!   and SHA-256 disk-cached Z3 solver bridge.
 //! - [`runner`] — Stage 8/9 execution driver for stateful `#### Scenario:` (`SimHost`), bounded `#### Fuzz`, and `#### Simulate`.
+//! - [`completeness`] — Optional Stage 10 (`coverage`) and Stage 11 (`mutation`) completeness engines.
 //! - [`manifest`] — Monotonic `_crate.rs.v.md` / `_mod.rs.v.md` inheritance and crate/dependency audit.
 //! - [`pipeline`] — Multi-stage verification orchestrator.
 //! - [`mcp`] — Optional `ORACLE.md` stdio JSON-RPC 2.0 MCP server.
 //! - [`limits`] — Self-verified timeout & monotonicity rules (`limits.rs.v.md` ↔ `limits.rs`).
 
 pub mod analyzer;
+pub mod completeness;
 pub mod limits;
 pub mod manifest;
 pub mod mcp;

@@ -383,8 +383,7 @@ fn call_verify(obj: &Map<String, Value>) -> Value {
         implementation_path: impl_path,
         overflow_override,
         seed_override,
-        function_filter: None,
-        attestations_path: None,
+        ..VerifyOptions::default()
     };
     match verify_paths(&[PathBuf::from(path)], &opts) {
         Ok(report) => report_tool_result(&report),
@@ -446,11 +445,9 @@ fn call_prove_fn(obj: &Map<String, Value>) -> Value {
     let opts = VerifyOptions {
         z3,
         check_only: false,
-        implementation_path: None,
         overflow_override,
-        seed_override: None,
         function_filter: (!filter.is_empty()).then_some(filter),
-        attestations_path: None,
+        ..VerifyOptions::default()
     };
     match verify_paths(&[spec_path], &opts) {
         Ok(report) => report_tool_result(&report),

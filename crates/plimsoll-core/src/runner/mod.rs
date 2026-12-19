@@ -12,6 +12,7 @@ mod literal_encoding;
 pub mod literals;
 mod macro_inputs;
 pub mod prelude;
+mod proc_exec;
 pub mod scenario_ast;
 pub mod scenario_call;
 mod scope_audit;
@@ -30,7 +31,7 @@ use serde::Deserialize;
 
 use crate::analyzer::ParsedModule;
 use crate::runner::codegen::generate_execution_harness;
-use crate::runner::compile::run_harness;
+use crate::runner::compile::{CompiledTargetExtra, run_harness_with_extra};
 use crate::runner::examples::{ParsedExample, parse_examples};
 use crate::runner::fuzz_ast::{ParsedFuzz, parse_fuzz_block};
 use crate::runner::scenario_ast::{ParsedScenario, parse_scenario};
@@ -81,6 +82,34 @@ pub fn run_scenarios_and_fuzz(
     timeout_secs: u32,
     seed_override: Option<u64>,
 ) -> ScenarioOutcome {
+    run_scenarios_and_fuzz_with_extra(
+        spec,
+        module,
+        syn_file,
+        rs_src,
+        impl_path,
+        spec_path,
+        cache_dir,
+        timeout_secs,
+        seed_override,
+        &CompiledTargetExtra::default(),
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_scenarios_and_fuzz_with_extra(
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    syn_file: &syn::File,
+    rs_src: &str,
+    impl_path: Option<&Path>,
+    spec_path: impl AsRef<Path>,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+    seed_override: Option<u64>,
+    extra: &CompiledTargetExtra,
+) -> (ScenarioOutcome, Option<String>) {
     let spec_path = spec_path.as_ref();
     let display = spec_path.to_string_lossy();
     let spec_display = display.as_ref();
@@ -138,7 +167,7 @@ pub fn run_scenarios_and_fuzz(
     if !outcome.diagnostics.is_empty()
         || (parsed_examples.is_empty() && parsed_scenarios.is_empty() && parsed_fuzz.is_empty())
     {
-        return outcome;
+        return (outcome, None);
     }
 
     let expected = expected_execution_results(&parsed_examples, &parsed_scenarios, &parsed_fuzz);
@@ -151,7 +180,7 @@ pub fn run_scenarios_and_fuzz(
     );
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run = match run_harness(
+    let run = match run_harness_with_extra(
         rs_src,
         impl_path,
         has_no_std,
@@ -159,18 +188,19 @@ pub fn run_scenarios_and_fuzz(
         cache_dir,
         timeout_secs,
         Some(spec),
+        extra,
     ) {
         Ok(r) => r,
         Err(msg) => {
             outcome
                 .diagnostics
                 .push(harness_error_diag("scenario", msg, spec_display));
-            return outcome;
+            return (outcome, None);
         }
     };
 
     collect_harness_results(&run, &expected, spec_display, "scenario", &mut outcome);
-    outcome
+    (outcome, Some(run.stdout))
 }
 
 fn expected_execution_results<'a>(
@@ -302,6 +332,34 @@ pub fn run_simulate(
     timeout_secs: u32,
     seed_override: Option<u64>,
 ) -> SimulateOutcome {
+    run_simulate_with_extra(
+        spec,
+        module,
+        syn_file,
+        rs_src,
+        impl_path,
+        spec_display,
+        cache_dir,
+        timeout_secs,
+        seed_override,
+        &CompiledTargetExtra::default(),
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_simulate_with_extra(
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    syn_file: &syn::File,
+    rs_src: &str,
+    impl_path: Option<&Path>,
+    spec_display: &str,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+    seed_override: Option<u64>,
+    extra: &CompiledTargetExtra,
+) -> (SimulateOutcome, Option<String>) {
     let mut outcome = SimulateOutcome::default();
     let host_traits = discover_host_traits(syn_file);
     let host_trait_names: BTreeSet<String> = host_traits.iter().map(|t| t.name.clone()).collect();
@@ -322,7 +380,7 @@ pub fn run_simulate(
     }
 
     if !outcome.diagnostics.is_empty() || parsed_sims.is_empty() {
-        return outcome;
+        return (outcome, None);
     }
 
     if let Some(override_seed) = seed_override {
@@ -344,7 +402,7 @@ pub fn run_simulate(
     let harness_src = generate_simulate_harness(&parsed_sims, &host_traits);
     let has_no_std = file_has_no_std_attr(syn_file);
 
-    let run = match run_harness(
+    let run = match run_harness_with_extra(
         rs_src,
         impl_path,
         has_no_std,
@@ -352,13 +410,14 @@ pub fn run_simulate(
         cache_dir,
         timeout_secs,
         Some(spec),
+        extra,
     ) {
         Ok(r) => r,
         Err(msg) => {
             outcome
                 .diagnostics
                 .push(harness_error_diag("simulate", msg, spec_display));
-            return outcome;
+            return (outcome, None);
         }
     };
 
@@ -366,7 +425,7 @@ pub fn run_simulate(
     collect_harness_results(&run, &expected, spec_display, "simulate", &mut stage8_proxy);
     outcome.simulate_seeds_passed = stage8_proxy.fuzz_runs_passed;
     outcome.diagnostics = stage8_proxy.diagnostics;
-    outcome
+    (outcome, Some(run.stdout))
 }
 
 pub(crate) fn harness_error_diag(stage: &str, msg: String, spec_display: &str) -> Diagnostic {

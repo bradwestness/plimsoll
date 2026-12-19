@@ -17,6 +17,7 @@ pub(super) fn create(
     workspace: &Path,
     dest: &Path,
     insertions: &[SourceInsertion],
+    replacements: &[(&Path, &str)],
 ) -> Result<(), String> {
     let root = workspace
         .canonicalize()
@@ -36,8 +37,13 @@ pub(super) fn create(
         overlay.expand_ancestors(&relative);
         overlay.edits.entry(relative).or_default().push(insertion);
     }
+    for &(file, content) in replacements {
+        let relative = insertion_path(workspace, &root, file)?;
+        overlay.expand_ancestors(&relative);
+        overlay.replacements.insert(relative, content);
+    }
     overlay.populate(&root, dest, Path::new(""), &scratch)?;
-    if overlay.edits.is_empty() {
+    if overlay.edits.is_empty() && overlay.replacements.is_empty() {
         Ok(())
     } else {
         Err("could not find all files requiring changes in the temporary crate source".into())
@@ -48,6 +54,7 @@ pub(super) fn create(
 struct Overlay<'a> {
     branches: BTreeSet<PathBuf>,
     edits: BTreeMap<PathBuf, Vec<&'a SourceInsertion>>,
+    replacements: BTreeMap<PathBuf, &'a str>,
     scratch: Option<&'a Path>,
 }
 
@@ -81,7 +88,10 @@ impl Overlay<'_> {
             }
             let source = entry.path();
             let output = dest.join(&child);
-            if let Some(edits) = self.edits.remove(&child) {
+            if let Some(content) = self.replacements.remove(&child) {
+                self.edits.remove(&child);
+                std::fs::write(&output, content).map_err(|err| overlay_error(&err))?;
+            } else if let Some(edits) = self.edits.remove(&child) {
                 write_source(&source, &output, edits)?;
             } else if self.branches.contains(&child) {
                 self.populate(workspace, dest, &child, scratch)?;
@@ -100,9 +110,11 @@ fn insertion_path(workspace: &Path, canonical_root: &Path, file: &Path) -> Resul
             file.display()
         )
     };
+    let actual = file.canonicalize().map_err(|err| overlay_error(&err))?;
     let relative = file
         .strip_prefix(workspace)
         .or_else(|_| file.strip_prefix(canonical_root))
+        .or_else(|_| actual.strip_prefix(canonical_root))
         .map_err(|_| out_of_root())?;
     let mut normalized = PathBuf::new();
     for part in relative.components() {
@@ -113,7 +125,6 @@ fn insertion_path(workspace: &Path, canonical_root: &Path, file: &Path) -> Resul
             _ => return Err(out_of_root()),
         }
     }
-    let actual = file.canonicalize().map_err(|err| overlay_error(&err))?;
     let expected = workspace
         .join(&normalized)
         .canonicalize()

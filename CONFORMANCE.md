@@ -36,10 +36,10 @@ This document records **Plimsoll**'s conformance against the [VerifiedMark](http
 - **Confinement (`profiles/rust.md` §4):** Static rejection of `unsafe`, ambient `std` I/O/OS/global mutable state, `RandomState` `HashMap`/`HashSet`, and heap allocation (`Vec`, `String`, `Box`, `vec!`, `format!`, `alloc::*`) when `alloc` is not permitted.
 - **Crate Dependency Ceilings (`profiles/rust.md` §4.3):** Audits `Cargo.toml` and `Cargo.lock` against `_crate.rs.v.md` `## Dependencies` ceilings and cross-checks per-crate capability ceilings against local path dependencies' `_crate.rs.v.md` manifests when present.
 
-## Optional Stages (Not Yet Implemented)
+## Optional Stages (Opt-In)
 
-- **`coverage` (`summary.branch_coverage`):** Unimplemented; currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
-- **`mutation` (`summary.mutation_completeness`):** Unimplemented; currently omitted (`null`). Tracked in [`ROADMAP.md`](./ROADMAP.md).
+- **`coverage` (`summary.branch_coverage`):** Opt-in via `cargo plimsoll verify --coverage` (and optional `--min-coverage <pct>`, failing at `stage: "coverage"` if below threshold). Instruments verified Rust functions (`if`/`else if`/`else`, `match` arms, loop bodies, and straight-line function entry) deterministically with `#![no_std]`-safe `AtomicBool` probes and measures branch hits across inline example tables, `#### Case`, `#### Fuzz`, `#### Scenario`, `## Sequence`, and `#### Simulate`.
+- **`mutation` (`summary.mutation_completeness`):** Opt-in via `cargo plimsoll verify --mutation` (and optional `--min-mutation <pct>`, failing at `stage: "mutation"` if below threshold). Generates deterministic AST-level mutants (relational, arithmetic, boolean, unary, and boolean-literal operators), kills mutants via Z3 proofs and concrete checks, filters provably equivalent mutants only when both proof domain and all concrete checks agree (`SPEC.md` §12), and reports surviving non-equivalent mutants with distinguishing `kind: "mutation"` witnesses when available.
 
 ## Running Conformance Checks
 

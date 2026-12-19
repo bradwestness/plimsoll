@@ -33,12 +33,42 @@ pub fn run_sequences(
     timeout_secs: u32,
     seed_override: Option<u64>,
 ) -> ScenarioOutcome {
+    run_sequences_with_extra(
+        spec,
+        module,
+        syn_file,
+        rs_src,
+        impl_path,
+        spec_path,
+        cache_dir,
+        timeout_secs,
+        seed_override,
+        None,
+        None,
+    )
+    .0
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn run_sequences_with_extra(
+    spec: &SpecDocument,
+    module: &ParsedModule,
+    syn_file: &syn::File,
+    rs_src: &str,
+    impl_path: Option<&Path>,
+    spec_path: &Path,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+    seed_override: Option<u64>,
+    override_target_source: Option<String>,
+    harness_epilogue: Option<String>,
+) -> (ScenarioOutcome, Option<String>) {
     let display = spec_path.to_string_lossy();
     let spec_display = display.as_ref();
     let mut outcome = ScenarioOutcome::default();
 
     if spec.sequences.is_empty() {
-        return outcome;
+        return (outcome, None);
     }
 
     let local_host_traits = discover_host_traits(syn_file);
@@ -57,7 +87,7 @@ pub fn run_sequences(
     }
 
     if !outcome.diagnostics.is_empty() || parsed_seqs.is_empty() {
-        return outcome;
+        return (outcome, None);
     }
 
     let used_aliases: BTreeSet<&str> = parsed_seqs
@@ -85,6 +115,8 @@ pub fn run_sequences(
         force_standalone: false,
         include_enclosing_lib: false,
         extra_deps: active_extras,
+        override_target_source,
+        harness_epilogue,
     };
 
     let run = match run_harness_with_extra(
@@ -102,12 +134,12 @@ pub fn run_sequences(
             outcome
                 .diagnostics
                 .push(harness_error_diag("scenario", msg, spec_display));
-            return outcome;
+            return (outcome, None);
         }
     };
 
     collect_harness_results(&run, &expected, spec_display, "scenario", &mut outcome);
-    outcome
+    (outcome, Some(run.stdout))
 }
 
 fn build_providers(

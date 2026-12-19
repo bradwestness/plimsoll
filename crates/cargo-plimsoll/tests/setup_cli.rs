@@ -129,6 +129,103 @@ fn verify_cli_accepts_attestations_flag_and_emits_digests() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn verify_cli_supports_coverage_and_mutation_flags_and_thresholds() {
+    let dir = std::env::temp_dir().join(format!("plimsoll-cli-comp-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let spec = dir.join("calc.rs.v.md");
+    std::fs::write(
+        &spec,
+        "\
+# app/calc
+
+## Permissions
+- Only: `pure`
+
+## Behavior
+
+### `nonneg_bump(x: i64) -> i64`
+- Given `x > -100 and x < 100`
+- Returns `result >= 0`
+
+| x | returns |
+| --- | --- |
+| 5 | 6 |
+",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("calc.rs"),
+        "pub fn nonneg_bump(x: i64) -> i64 { if x >= 0 { x + 1 } else { -x } }\n",
+    )
+    .unwrap();
+
+    // Passing run with --coverage and --mutation populates both completeness metrics.
+    let ok_out = Command::new(cargo_plimsoll_bin())
+        .args([
+            "plimsoll",
+            "verify",
+            "--json",
+            "--no-cache",
+            "--coverage",
+            "--mutation",
+        ])
+        .arg(&spec)
+        .output()
+        .expect("run cargo-plimsoll");
+    let ok_json: serde_json::Value = serde_json::from_slice(&ok_out.stdout).expect("valid JSON");
+    assert!(ok_out.status.success(), "expected pass: {ok_json}");
+    assert_eq!(ok_json["passed"], serde_json::json!(true));
+    assert_eq!(
+        ok_json["summary"]["branch_coverage"],
+        serde_json::json!({ "count": 1, "total": 2 })
+    );
+    assert!(
+        ok_json["summary"]["mutation_completeness"]["total"]
+            .as_u64()
+            .unwrap_or(0)
+            >= 1
+    );
+
+    // --min-coverage 80 fails at stage "coverage".
+    let cov_fail = Command::new(cargo_plimsoll_bin())
+        .args([
+            "plimsoll",
+            "verify",
+            "--json",
+            "--no-cache",
+            "--min-coverage",
+            "80",
+        ])
+        .arg(&spec)
+        .output()
+        .expect("run cargo-plimsoll");
+    assert!(!cov_fail.status.success());
+    let cov_json: serde_json::Value = serde_json::from_slice(&cov_fail.stdout).expect("valid JSON");
+    assert_eq!(cov_json["stage"], serde_json::json!("coverage"));
+
+    // --min-mutation 100 fails at stage "mutation".
+    let mut_fail = Command::new(cargo_plimsoll_bin())
+        .args([
+            "plimsoll",
+            "verify",
+            "--json",
+            "--no-cache",
+            "--min-mutation",
+            "100",
+        ])
+        .arg(&spec)
+        .output()
+        .expect("run cargo-plimsoll");
+    assert!(!mut_fail.status.success());
+    let mut_json: serde_json::Value = serde_json::from_slice(&mut_fail.stdout).expect("valid JSON");
+    assert_eq!(mut_json["stage"], serde_json::json!("mutation"));
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 fn sha256_hex_for_test(bytes: &[u8]) -> String {
     // Use Plimsoll's own report digest emission by running check on a temp copy or standard command.
     let tmp = std::env::temp_dir().join(format!("plimsoll-hash-{}", std::process::id()));

@@ -10,7 +10,7 @@ use crate::pipeline::{RunCounters, VerifyOptions};
 use crate::smt::registry::ImportedScope;
 use crate::smt::verify::verify_function_with_scope;
 use crate::smt::verify_state_machine_with_scope;
-use crate::spec::{Diagnostic, SpecDocument, SpecExpectFailure, VerifySummary};
+use crate::spec::{Diagnostic, Severity, SpecDocument, SpecExpectFailure, VerifySummary};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_exec_stages(
@@ -319,7 +319,8 @@ pub(crate) fn finalize_expect_failure_with(
         return;
     }
     let matched = spec_diags.iter().any(|d| {
-        d.stage == expected.stage
+        d.severity == Severity::Error
+            && d.stage == expected.stage
             && expected.contains.as_deref().is_none_or(|needle| {
                 d.message.contains(needle)
                     || d.target.as_deref().is_some_and(|t| t.contains(needle))

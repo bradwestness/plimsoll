@@ -1,11 +1,14 @@
 //! `cargo plimsoll` CLI entry point (`init`, `setup`, `guide`, `check`, `parse`, `verify`, `mcp`).
 
-use std::fmt::Write as _;
+mod output;
+mod starter;
+
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
+use output::print_human_report;
 use plimsoll_core::limits::clamp_timeout_secs;
 use plimsoll_core::mcp::{guide_markdown, run_mcp_stdio};
 use plimsoll_core::pipeline::{VerifyOptions, verify_paths};
@@ -13,6 +16,7 @@ use plimsoll_core::smt::z3::{Z3Config, z3_version};
 use plimsoll_core::smt::{Z3ProvisionEnv, resolve_z3};
 use plimsoll_core::spec::{VerifyReport, parse_document};
 use plimsoll_core::{AST_SCHEMA_VERSION, PROFILE_ID};
+use starter::{STARTER_IMPL, STARTER_SPEC};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -100,6 +104,18 @@ enum PlimsollCommand {
         /// Optional JSON attestation receipts file for cross-profile `## Imports`.
         #[arg(long)]
         attestations: Option<PathBuf>,
+        /// Enable optional Stage 10 deterministic branch coverage (`summary.branch_coverage`).
+        #[arg(long)]
+        coverage: bool,
+        /// Minimum branch coverage percentage (`0..=100`); fails at `stage: "coverage"` if below (implies `--coverage`).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+        min_coverage: Option<u8>,
+        /// Enable optional Stage 11 deterministic mutation testing (`summary.mutation_completeness`).
+        #[arg(long)]
+        mutation: bool,
+        /// Minimum mutation score percentage (`0..=100`); fails at `stage: "mutation"` if below (implies `--mutation`).
+        #[arg(long, value_parser = clap::value_parser!(u8).range(0..=100))]
+        min_mutation: Option<u8>,
     },
     /// Start the stdio JSON-RPC 2.0 VerifiedMark MCP oracle server.
     Mcp,
@@ -147,6 +163,7 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
                 no_cache: true,
                 no_download: true,
                 attestations,
+                completeness: CompletenessCliOptions::default(),
             },
         ),
         PlimsollCommand::Verify {
@@ -156,6 +173,10 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
             no_cache,
             no_download,
             attestations,
+            coverage,
+            min_coverage,
+            mutation,
+            min_mutation,
         } => run_verify(
             &paths,
             VerifyCliOptions {
@@ -169,6 +190,12 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
                 no_cache,
                 no_download,
                 attestations,
+                completeness: CompletenessCliOptions {
+                    coverage,
+                    min_coverage,
+                    mutation,
+                    min_mutation,
+                },
             },
         ),
         PlimsollCommand::Mcp => {
@@ -328,6 +355,14 @@ enum VerifyMode {
     Full,
 }
 
+#[derive(Debug, Clone, Default)]
+struct CompletenessCliOptions {
+    coverage: bool,
+    min_coverage: Option<u8>,
+    mutation: bool,
+    min_mutation: Option<u8>,
+}
+
 #[derive(Debug, Clone)]
 struct VerifyCliOptions {
     format: OutputFormat,
@@ -336,6 +371,7 @@ struct VerifyCliOptions {
     no_cache: bool,
     no_download: bool,
     attestations: Option<PathBuf>,
+    completeness: CompletenessCliOptions,
 }
 
 fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, String> {
@@ -374,6 +410,10 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
         z3,
         check_only,
         attestations_path: cli_opts.attestations,
+        coverage: cli_opts.completeness.coverage,
+        min_coverage: cli_opts.completeness.min_coverage,
+        mutation: cli_opts.completeness.mutation,
+        min_mutation: cli_opts.completeness.min_mutation,
         ..VerifyOptions::default()
     };
     let report = verify_paths(paths, &opts).map_err(|e| e.to_string())?;
@@ -381,89 +421,9 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
     if as_json {
         let out = serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?;
         println!("{out}");
-    } else if report.passed {
-        let mut extras = String::new();
-        let scenarios = report.scenarios_passed();
-        if scenarios > 0 {
-            let _ = write!(extras, ", {scenarios} scenario(s)");
-        }
-        if report.summary.fuzz_runs > 0 {
-            let _ = write!(extras, ", {} fuzz run(s)", report.summary.fuzz_runs);
-        }
-        if report.summary.simulations_run > 0 {
-            let _ = write!(
-                extras,
-                ", {} simulate seed(s)",
-                report.summary.simulations_run
-            );
-        }
-        println!(
-            "Plimsoll verification passed: {} spec(s), {} function(s) proved ({} cache hit(s)), {} FSM(s), {} example row(s){extras}.",
-            report.summary.specs_checked,
-            report.summary.proofs_proved,
-            report.summary.proofs_cached,
-            report.summary.state_machines_verified,
-            report.summary.examples_checked
-        );
     } else {
-        eprintln!(
-            "Plimsoll verification FAILED at stage '{}' ({} diagnostic(s)):",
-            report.stage,
-            report.diagnostics.len()
-        );
-        for d in &report.diagnostics {
-            let loc = match (&d.spec, d.line) {
-                (Some(s), Some(l)) => format!("{s}:{l}: "),
-                (Some(s), None) => format!("{s}: "),
-                _ => String::new(),
-            };
-            eprintln!("  [{stage}] {loc}{msg}", stage = d.stage, msg = d.message);
-            if let Some(w) = &d.witness {
-                eprintln!("    counterexample: {w:?}");
-            }
-        }
+        print_human_report(&report);
     }
 
     Ok(report.passed)
 }
-
-const STARTER_SPEC: &str = "\
-# verified/quota
-
-Starter VerifiedMark Rust Profile (`verifiedmark-rust/0.2`) specification.
-
-## Permissions
-- Only: `pure`
-
-## Limits
-- Overflow: checked
-- Panic: forbid
-
-## Behavior
-
-### `reserve(used: u64, requested: u64, limit: u64) -> Option<u64>`
-
-Reserves `requested` units if and only if the new total stays at or below `limit`.
-
-- Given `used <= limit`
-- When `requested <= limit - used`, returns `result == Some(used + requested)`
-- When `requested > limit - used`, returns `result == None`
-
-| used | requested | limit | returns |
-| --- | --- | --- | --- |
-| 10 | 5 | 20 | Some(15) |
-| 15 | 10 | 20 | None |
-";
-
-const STARTER_IMPL: &str = "\
-//! Verified implementation paired with `quota.rs.v.md`.
-
-/// Reserves `requested` units if and only if the new total stays at or below `limit`.
-pub fn reserve(used: u64, requested: u64, limit: u64) -> Option<u64> {
-    if requested <= limit - used {
-        Some(used + requested)
-    } else {
-        None
-    }
-}
-";
