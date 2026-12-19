@@ -21,6 +21,10 @@ pub struct BodyState {
     pub pending_case_key: Option<String>,
     /// Collected FSM metadata directives (`verify`, `terminal_check`, `accepted`, `rejected`).
     pub fsm_meta: BTreeMap<String, String>,
+    /// Label for an active `#### Sequence` subsection.
+    pub sub_seq_label: String,
+    /// Optional seed for an active `#### Sequence` subsection.
+    pub sub_seq_seed: Option<u64>,
     /// Whether we are inside an inline GFM example table.
     pub in_table: bool,
     /// Whether the next table line must be the separator row (`| --- |`).
@@ -33,6 +37,8 @@ impl BodyState {
         self.cur_sub.clear();
         self.pending_case_key = None;
         self.fsm_meta.clear();
+        self.sub_seq_label.clear();
+        self.sub_seq_seed = None;
         self.in_table = false;
         self.expecting_table_sep = false;
     }
@@ -62,6 +68,13 @@ impl BodyState {
                 Ok(fuzz) => func.fuzz.push(fuzz),
                 Err(msg) => return Some(msg),
             }
+        } else if heading == "Sequence" || heading.starts_with("Sequence:") {
+            self.cur_sub = "sequence".to_string();
+            self.sub_seq_label = heading
+                .split_once(':')
+                .map(|(_, r)| r.trim().to_string())
+                .unwrap_or_default();
+            self.sub_seq_seed = None;
         } else if heading == "Simulate"
             || heading.starts_with("Simulate ")
             || heading.starts_with("Simulate(")
@@ -164,6 +177,14 @@ impl BodyState {
                     && let Some(fuzz) = func.fuzz.last_mut()
                 {
                     fuzz.properties.push(prop.to_string());
+                }
+                None
+            }
+            "sequence" => {
+                if let Some(rest) = stripped.strip_prefix("- Seed:")
+                    && let Ok(seed) = rest.trim().parse::<u64>()
+                {
+                    self.sub_seq_seed = Some(seed);
                 }
                 None
             }
@@ -295,6 +316,15 @@ impl BodyState {
                 self.cur_sub.clear();
             }
             FenceOutcome::StateMachine(sm, bind_fn)
+        } else if self.cur_sub == "sequence" {
+            let label = std::mem::take(&mut self.sub_seq_label);
+            let seed = self.sub_seq_seed.take();
+            self.cur_sub.clear();
+            FenceOutcome::Sequence(SpecSequence {
+                label,
+                mermaid: content.to_string(),
+                seed,
+            })
         } else if section == "sequence" || section.starts_with("sequence:") {
             FenceOutcome::Sequence(SpecSequence {
                 label: seq_label.to_string(),

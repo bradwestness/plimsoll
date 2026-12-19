@@ -116,6 +116,42 @@ pub(super) fn read_source(path: &Path) -> Result<String, String> {
         .map_err(|err| format!("failed to read '{}': {err}", path.display()))
 }
 
+/// Returns `true` if `implementation` is publicly reachable (`pub mod ...`) from a Cargo library
+/// target in its enclosing crate.
+pub(super) fn is_publicly_exported_from_library(implementation: &Path) -> bool {
+    let Ok(implementation) = implementation.canonicalize() else {
+        return false;
+    };
+    let Some(package_dir) = find_crate_root(&implementation) else {
+        return false;
+    };
+    let Ok(package_dir) = package_dir.canonicalize() else {
+        return false;
+    };
+    let Ok(Some(package)) = cargo_context::read(&package_dir) else {
+        return false;
+    };
+    for target in &package.targets {
+        if !target.is_library() || !target.src_path.is_file() {
+            continue;
+        }
+        let mut search = ModuleSearch {
+            target: &implementation,
+            active: BTreeSet::new(),
+            matches: Vec::new(),
+            sources: BTreeSet::new(),
+        };
+        if search
+            .visit_file(&target.src_path, Route::default(), true)
+            .is_ok()
+            && search.matches.iter().any(|route| !route.private)
+        {
+            return true;
+        }
+    }
+    false
+}
+
 #[derive(Clone, Default)]
 struct Route {
     segments: Vec<String>,

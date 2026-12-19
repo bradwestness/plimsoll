@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core 0.2 `## Tests` execution (`runner/tests_exec.rs`, `analyzer/exports.rs`):** Compile and execute zero-argument `-> bool` and `-> ()` / `unit` test functions under `## Tests`, reporting test failures at `stage: "scenario"`, rejecting invalid signatures, and enforcing exclusion from production exports (`pub mod` library exports and production `## Imports`).
+- **Closed-world `## Topology` verification (`manifest/topology.rs`):** Validate Mermaid `flowchart LR|RL|TB|TD|BT` edges and capability labels against actual `## Imports` and Rust module dependencies at `stage: "dependencies"`, rejecting missing or undeclared edges, forbidden capabilities, and cycles.
+- **Executable `## Sequence` / `#### Sequence` verification (`runner/sequence_{ast,qualify,exec}.rs`):** Parse and execute Mermaid `sequenceDiagram` blocks (participant bindings, unqualified enum variants, ambiguity detection across duplicate exports, return checks, `_`/`any` wildcards, and `Note ...: stdout "..."` assertions) at `stage: "scenario"`.
+- **Report `digests` & cross-profile `## Imports` receipts (`manifest/{attestation,digests,blake3_mini}.rs`, `cargo plimsoll verify --attestations`):** Emit `sha256:<64 hex>` spec content digests in `verifiedmark-report/0.2` and verify incoming cross-profile receipts via `<spec>.verified.json` sidecars or `--attestations <file>` (checking `passed: true`, schema version, profile ID, `sha256:`/`blake3:` digests, optional `artifact_digests`, capability attenuation, and transitive cycle detection).
+
+### Fixed
+- **Inconclusive solver/runner verdicts vs `## Expect Failure` (`pipeline/stages.rs`, `smt/{z3,fsm}.rs`, `spec/parser.rs`):** Tag inconclusive Z3 (`unknown`/`timeout`/resource limit) and runner timeout diagnostics with `code: "inconclusive"` so they never satisfy `## Expect Failure`, and evaluate `## Expect Failure` for `Stage: parse` even when parsing fails.
+
 ## [0.4.0] - 2026-12-18
 
 ### Fixed

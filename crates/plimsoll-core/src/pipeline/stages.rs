@@ -4,12 +4,13 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 use crate::PlimsollError;
-use crate::analyzer::ParsedModule;
+use crate::analyzer::exports::check_test_exports;
+use crate::analyzer::{ParsedModule, check_capabilities, collect_module};
 use crate::pipeline::{RunCounters, VerifyOptions};
 use crate::smt::registry::ImportedScope;
 use crate::smt::verify::verify_function_with_scope;
 use crate::smt::verify_state_machine;
-use crate::spec::{Diagnostic, SpecDocument, VerifySummary};
+use crate::spec::{Diagnostic, SpecDocument, SpecExpectFailure, VerifySummary};
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn run_exec_stages(
@@ -42,6 +43,25 @@ pub(crate) fn run_exec_stages(
         counters.summary.examples_checked += outcome.examples_checked;
         counters.summary.fuzz_runs += outcome.fuzz_runs_passed;
         spec_diags.extend(outcome.diagnostics);
+    }
+    if !spec_diags.is_empty() {
+        return;
+    }
+    // Stage 8b: executable Mermaid `## Sequence` / `#### Sequence` verification.
+    if !spec.sequences.is_empty() {
+        let seq_outcome = crate::runner::sequence_exec::run_sequences(
+            spec,
+            module,
+            syn_file,
+            rs_src,
+            Some(impl_path),
+            spec_path,
+            opts.z3.cache_dir.as_deref(),
+            opts.z3.timeout_secs,
+            opts.seed_override,
+        );
+        counters.scenarios_passed += seq_outcome.scenarios_passed;
+        spec_diags.extend(seq_outcome.diagnostics);
     }
     if !spec_diags.is_empty() {
         return;
@@ -106,10 +126,16 @@ pub(crate) fn run_proof_stage(
         {
             continue;
         }
+        let is_seq_host_fn = !spec.sequences.is_empty()
+            && spec_fn
+                .parameters
+                .first()
+                .is_some_and(|p| p.ty.contains("SimHost") || p.ty.contains("Host"));
         let has_exec_only = spec_fn.contracts.is_empty()
             && (!spec_fn.scenarios.is_empty()
                 || !spec_fn.fuzz.is_empty()
-                || !spec_fn.simulate.is_empty());
+                || !spec_fn.simulate.is_empty()
+                || is_seq_host_fn);
         if (fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty())
             || has_exec_only
         {
@@ -160,16 +186,134 @@ pub(crate) fn run_proof_stage(
     Ok(proved_fns)
 }
 
+/// Verifies a `## Tests` specification (`SPEC.md` §11.1): syntax, capabilities, signature
+/// rules, production-export exclusion, and Stage 8 test/sequence execution.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn verify_tests_spec(
+    spec_path: &Path,
+    impl_path: Option<&Path>,
+    spec: &SpecDocument,
+    display: &str,
+    opts: &VerifyOptions,
+    spec_diags: &mut Vec<Diagnostic>,
+    counters: &mut RunCounters,
+) -> Result<(), PlimsollError> {
+    let Some(impl_path) = impl_path else {
+        spec_diags.push(
+            Diagnostic::error(
+                "export",
+                "could not derive companion .rs path for '## Tests'",
+            )
+            .with_spec(display),
+        );
+        return Ok(());
+    };
+    if !impl_path.is_file() {
+        spec_diags.push(
+            Diagnostic::error(
+                "export",
+                format!(
+                    "missing implementation artifact '{}' for '## Tests'",
+                    impl_path.display()
+                ),
+            )
+            .with_spec(display),
+        );
+        return Ok(());
+    }
+
+    let rs_src = std::fs::read_to_string(impl_path)?;
+    let syn_file = match syn::parse_file(&rs_src) {
+        Ok(f) => f,
+        Err(err) => {
+            spec_diags.push(
+                Diagnostic::error(
+                    "check",
+                    format!("Rust syntax error in '{}': {err}", impl_path.display()),
+                )
+                .with_spec(display)
+                .with_file(impl_path.display().to_string()),
+            );
+            return Ok(());
+        }
+    };
+
+    spec_diags.extend(check_capabilities(&syn_file, spec, display));
+    if !spec_diags.is_empty() {
+        return Ok(());
+    }
+
+    let module = collect_module(&syn_file);
+    spec_diags.extend(check_test_exports(&module, spec, display));
+    spec_diags
+        .extend(crate::runner::tests_exec::check_tests_not_exported_from_lib(impl_path, display));
+    if !spec_diags.is_empty() || opts.check_only {
+        return Ok(());
+    }
+
+    let outcome = crate::runner::tests_exec::run_tests_suite(
+        spec,
+        &syn_file,
+        &rs_src,
+        Some(impl_path),
+        spec_path,
+        opts.z3.cache_dir.as_deref(),
+        opts.z3.timeout_secs,
+    );
+    counters.scenarios_passed += outcome.scenarios_passed;
+    spec_diags.extend(outcome.diagnostics);
+    if spec_diags.is_empty() && !spec.sequences.is_empty() {
+        let seq_outcome = crate::runner::sequence_exec::run_sequences(
+            spec,
+            &module,
+            &syn_file,
+            &rs_src,
+            Some(impl_path),
+            spec_path,
+            opts.z3.cache_dir.as_deref(),
+            opts.z3.timeout_secs,
+            opts.seed_override,
+        );
+        counters.scenarios_passed += seq_outcome.scenarios_passed;
+        spec_diags.extend(seq_outcome.diagnostics);
+    }
+    Ok(())
+}
+
 pub(crate) fn finalize_expect_failure(
     spec: &SpecDocument,
     display: &str,
     spec_diags: Vec<Diagnostic>,
     out_diags: &mut Vec<Diagnostic>,
 ) {
-    let Some(expected) = &spec.expect_failure else {
+    finalize_expect_failure_with(spec.expect_failure.as_ref(), display, spec_diags, out_diags);
+}
+
+pub(crate) fn finalize_expect_failure_with(
+    expected: Option<&SpecExpectFailure>,
+    display: &str,
+    spec_diags: Vec<Diagnostic>,
+    out_diags: &mut Vec<Diagnostic>,
+) {
+    let Some(expected) = expected else {
         out_diags.extend(spec_diags);
         return;
     };
+    let has_inconclusive = spec_diags.iter().any(Diagnostic::is_inconclusive);
+    if has_inconclusive {
+        out_diags.push(
+            Diagnostic::error(
+                "scenario",
+                format!(
+                    "inconclusive solver or runner outcome cannot satisfy '## Expect Failure' (expected failure at stage '{}' contains {:?})",
+                    expected.stage, expected.contains
+                ),
+            )
+            .with_code(crate::spec::report::INCONCLUSIVE_CODE)
+            .with_spec(display),
+        );
+        return;
+    }
     let matched = spec_diags.iter().any(|d| {
         d.stage == expected.stage
             && expected.contains.as_deref().is_none_or(|needle| {

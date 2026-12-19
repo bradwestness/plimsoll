@@ -74,6 +74,89 @@ pub fn check_exports(
     diags
 }
 
+/// Checks `## Tests` signature rules (zero parameters, `bool` or `()` / `unit` return),
+/// Rust implementation parity, and forbids undeclared `pub fn` exports (`export` stage).
+pub fn check_test_exports(
+    module: &ParsedModule,
+    spec: &SpecDocument,
+    spec_path: &str,
+) -> Vec<Diagnostic> {
+    if spec.document_kind != DocumentKind::Tests {
+        return Vec::new();
+    }
+
+    let mut diags = Vec::new();
+    let declared: BTreeSet<&str> = spec.functions.iter().map(|f| f.name.as_str()).collect();
+
+    for spec_fn in &spec.functions {
+        if !spec_fn.parameters.is_empty() {
+            diags.push(
+                Diagnostic::error(
+                    "export",
+                    format!(
+                        "test function '{}' under '## Tests' must take zero parameters, found {}",
+                        spec_fn.name,
+                        spec_fn.parameters.len()
+                    ),
+                )
+                .with_spec(spec_path)
+                .with_target(&spec_fn.name)
+                .with_line(spec_fn.line),
+            );
+        }
+        let norm_ret = normalize_type(&spec_fn.return_type);
+        if !matches!(norm_ret.as_str(), "bool" | "()") {
+            diags.push(
+                Diagnostic::error(
+                    "export",
+                    format!(
+                        "test function '{}' under '## Tests' must return 'bool' or '()' / 'unit', found '{}'",
+                        spec_fn.name, spec_fn.return_type
+                    ),
+                )
+                .with_spec(spec_path)
+                .with_target(&spec_fn.name)
+                .with_line(spec_fn.line),
+            );
+        }
+
+        let Some(impl_fn) = module.functions.get(&spec_fn.name) else {
+            diags.push(
+                Diagnostic::error(
+                    "export",
+                    format!(
+                        "declared test function '{}' not found in implementation",
+                        spec_fn.name
+                    ),
+                )
+                .with_spec(spec_path)
+                .with_target(&spec_fn.name)
+                .with_line(spec_fn.line),
+            );
+            continue;
+        };
+
+        check_signature_parity(spec_fn, impl_fn, spec_path, &mut diags);
+    }
+
+    for (name, func) in &module.functions {
+        if func.is_pub && !declared.contains(name.as_str()) {
+            diags.push(
+                Diagnostic::error(
+                    "export",
+                    format!(
+                        "undeclared public export '{name}' in '## Tests' module (make it private or declare it in '## Tests')"
+                    ),
+                )
+                .with_spec(spec_path)
+                .with_target(name),
+            );
+        }
+    }
+
+    diags
+}
+
 pub(crate) fn check_signature_parity(
     spec_fn: &SpecFunction,
     impl_fn: &CollectedFn,

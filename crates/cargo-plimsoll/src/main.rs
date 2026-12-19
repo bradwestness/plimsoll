@@ -76,6 +76,9 @@ enum PlimsollCommand {
         /// Emit canonical `verifiedmark-report/0.2` JSON.
         #[arg(long)]
         json: bool,
+        /// Optional JSON attestation receipts file for cross-profile `## Imports`.
+        #[arg(long)]
+        attestations: Option<PathBuf>,
     },
     /// Run full verification (parse, capabilities, exports, Z3 proofs, and Mermaid FSMs).
     Verify {
@@ -94,6 +97,9 @@ enum PlimsollCommand {
         /// Do not auto-download Z3 if missing locally.
         #[arg(long)]
         no_download: bool,
+        /// Optional JSON attestation receipts file for cross-profile `## Imports`.
+        #[arg(long)]
+        attestations: Option<PathBuf>,
     },
     /// Start the stdio JSON-RPC 2.0 VerifiedMark MCP oracle server.
     Mcp,
@@ -124,7 +130,11 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
             Ok(true)
         }
         PlimsollCommand::Parse { file } => run_parse(&file),
-        PlimsollCommand::Check { paths, json } => run_verify(
+        PlimsollCommand::Check {
+            paths,
+            json,
+            attestations,
+        } => run_verify(
             &paths,
             VerifyCliOptions {
                 format: if json {
@@ -136,6 +146,7 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
                 timeout: 15,
                 no_cache: true,
                 no_download: true,
+                attestations,
             },
         ),
         PlimsollCommand::Verify {
@@ -144,6 +155,7 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
             timeout,
             no_cache,
             no_download,
+            attestations,
         } => run_verify(
             &paths,
             VerifyCliOptions {
@@ -156,6 +168,7 @@ fn run(cmd: PlimsollCommand) -> Result<bool, String> {
                 timeout,
                 no_cache,
                 no_download,
+                attestations,
             },
         ),
         PlimsollCommand::Mcp => {
@@ -315,13 +328,14 @@ enum VerifyMode {
     Full,
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 struct VerifyCliOptions {
     format: OutputFormat,
     mode: VerifyMode,
     timeout: u32,
     no_cache: bool,
     no_download: bool,
+    attestations: Option<PathBuf>,
 }
 
 fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, String> {
@@ -359,6 +373,7 @@ fn run_verify(paths: &[PathBuf], cli_opts: VerifyCliOptions) -> Result<bool, Str
     let opts = VerifyOptions {
         z3,
         check_only,
+        attestations_path: cli_opts.attestations,
         ..VerifyOptions::default()
     };
     let report = verify_paths(paths, &opts).map_err(|e| e.to_string())?;

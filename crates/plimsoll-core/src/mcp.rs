@@ -384,6 +384,7 @@ fn call_verify(obj: &Map<String, Value>) -> Value {
         overflow_override,
         seed_override,
         function_filter: None,
+        attestations_path: None,
     };
     match verify_paths(&[PathBuf::from(path)], &opts) {
         Ok(report) => report_tool_result(&report),
@@ -449,6 +450,7 @@ fn call_prove_fn(obj: &Map<String, Value>) -> Value {
         overflow_override,
         seed_override: None,
         function_filter: (!filter.is_empty()).then_some(filter),
+        attestations_path: None,
     };
     match verify_paths(&[spec_path], &opts) {
         Ok(report) => report_tool_result(&report),
