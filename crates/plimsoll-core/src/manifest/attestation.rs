@@ -6,7 +6,9 @@ use serde::Deserialize;
 use serde_json::Value;
 
 use crate::manifest::digests::{ForeignSpecMeta, parse_foreign_spec_meta, verify_content_digest};
-use crate::spec::{Diagnostic, Severity, SpecImport, VerifyReport};
+use crate::manifest::evidence_check::validate_receipt_evidence;
+use crate::spec::evidence::is_valid_profile_id;
+use crate::spec::{Diagnostic, OverflowMode, Severity, SpecImport, SpecPermissions, VerifyReport};
 use crate::{PlimsollError, REPORT_SCHEMA_VERSION};
 
 #[derive(Debug, Deserialize)]
@@ -17,17 +19,18 @@ struct AttestationEnvelope {
 
 /// Validates a cross-profile foreign import receipt from `--attestations` or `<spec>.verified.json`.
 ///
-/// Returns `Ok(Some(ForeignSpecMeta))` if receipt validation passed, or `Ok(None)` after recording
-/// a `stage = "dependencies"` diagnostic on any failure.
+/// Returns `Ok(Some((ForeignSpecMeta, effective_permissions)))` if receipt validation passed, or
+/// `Ok(None)` after recording a `stage = "dependencies"` diagnostic on any failure.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn verify_foreign_receipt(
     target_canon: &Path,
     imp: &SpecImport,
     display: &str,
     ws_canon: &Path,
+    consumer_overflow: OverflowMode,
     attestations_path: Option<&Path>,
     diags: &mut Vec<Diagnostic>,
-) -> Result<Option<ForeignSpecMeta>, PlimsollError> {
+) -> Result<Option<(ForeignSpecMeta, SpecPermissions)>, PlimsollError> {
     let raw_bytes = std::fs::read(target_canon)?;
     let text = String::from_utf8(raw_bytes.clone()).map_err(|_| {
         std::io::Error::new(
@@ -66,24 +69,28 @@ pub(crate) fn verify_foreign_receipt(
         }
     };
 
-    if let Err(msg) = validate_receipt_report(
+    let ev_perms = match validate_receipt_report(
         &receipt.report,
         &receipt.base_dir,
         target_canon,
         &raw_bytes,
         ws_canon,
         expected_prefix,
+        consumer_overflow,
     ) {
-        diags.push(
-            Diagnostic::error(
-                "dependencies",
-                format!("cross-profile import '{}' rejected: {msg}", imp.path),
-            )
-            .with_spec(display)
-            .with_line(imp.line),
-        );
-        return Ok(None);
-    }
+        Ok(p) => p,
+        Err(msg) => {
+            diags.push(
+                Diagnostic::error(
+                    "dependencies",
+                    format!("cross-profile import '{}' rejected: {msg}", imp.path),
+                )
+                .with_spec(display)
+                .with_line(imp.line),
+            );
+            return Ok(None);
+        }
+    };
 
     let meta = match parse_foreign_spec_meta(&text) {
         Ok(m) => m,
@@ -103,7 +110,7 @@ pub(crate) fn verify_foreign_receipt(
         }
     };
 
-    Ok(Some(meta))
+    Ok(Some((meta, ev_perms)))
 }
 
 struct LocatedReceipt {
@@ -209,6 +216,13 @@ fn find_report_for_target(
     target_canon: &Path,
     ws_canon: &Path,
 ) -> Option<VerifyReport> {
+    if let Some(evidence) = &report.evidence
+        && evidence
+            .iter()
+            .any(|ev| path_key_matches(&ev.spec, base_dir, target_canon, ws_canon))
+    {
+        return Some(report.clone());
+    }
     if let Some(digests) = &report.digests
         && digests
             .keys()
@@ -238,7 +252,8 @@ fn validate_receipt_report(
     raw_bytes: &[u8],
     ws_canon: &Path,
     expected_profile_prefix: Option<&str>,
-) -> Result<(), String> {
+    consumer_overflow: OverflowMode,
+) -> Result<SpecPermissions, String> {
     if report.schema_version != REPORT_SCHEMA_VERSION {
         return Err(format!(
             "unsupported receipt schema_version '{}' (expected '{REPORT_SCHEMA_VERSION}')",
@@ -263,6 +278,7 @@ fn validate_receipt_report(
         ));
     }
     if let Some(prefix) = expected_profile_prefix
+        && !report.profile.starts_with("verifiedmark-core/")
         && !report.profile.starts_with(prefix)
     {
         return Err(format!(
@@ -275,21 +291,25 @@ fn validate_receipt_report(
         ));
     }
 
-    let Some(digests) = &report.digests else {
-        return Err("receipt is missing 'digests' map".into());
-    };
-    let matching_digests: Vec<(&String, &String)> = digests
-        .iter()
-        .filter(|(k, _)| path_key_matches(k, base_dir, target_canon, ws_canon))
-        .collect();
-    if matching_digests.is_empty() {
-        return Err("receipt 'digests' does not include an entry for the imported spec".into());
-    }
-    for (_, digest_val) in matching_digests {
-        if !verify_content_digest(raw_bytes, digest_val)? {
-            return Err(format!(
-                "stale receipt: spec content digest mismatch (expected '{digest_val}')"
-            ));
+    let ev_perms = validate_receipt_evidence(
+        report,
+        base_dir,
+        target_canon,
+        raw_bytes,
+        ws_canon,
+        expected_profile_prefix,
+        consumer_overflow,
+    )?;
+
+    if let Some(digests) = &report.digests {
+        for (k, digest_val) in digests {
+            if path_key_matches(k, base_dir, target_canon, ws_canon)
+                && !verify_content_digest(raw_bytes, digest_val)?
+            {
+                return Err(format!(
+                    "stale receipt: spec content digest mismatch (expected '{digest_val}')"
+                ));
+            }
         }
     }
 
@@ -322,10 +342,15 @@ fn validate_receipt_report(
         }
     }
 
-    Ok(())
+    Ok(ev_perms)
 }
 
-fn path_key_matches(key: &str, base_dir: &Path, target_canon: &Path, ws_canon: &Path) -> bool {
+pub(crate) fn path_key_matches(
+    key: &str,
+    base_dir: &Path,
+    target_canon: &Path,
+    ws_canon: &Path,
+) -> bool {
     let key_path = Path::new(key);
     if key_path.is_absolute() {
         return std::fs::canonicalize(key_path).is_ok_and(|p| p == target_canon);
@@ -363,27 +388,4 @@ fn expected_profile_prefix(path: &Path) -> Option<&'static str> {
     } else {
         None
     }
-}
-
-fn is_valid_profile_id(profile: &str) -> bool {
-    let Some(rest) = profile.strip_prefix("verifiedmark-") else {
-        return false;
-    };
-    let Some((name, ver)) = rest.split_once('/') else {
-        return false;
-    };
-    if name.is_empty()
-        || !name
-            .bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    {
-        return false;
-    }
-    let Some((maj, min)) = ver.split_once('.') else {
-        return false;
-    };
-    !maj.is_empty()
-        && !min.is_empty()
-        && maj.bytes().all(|b| b.is_ascii_digit())
-        && min.bytes().all(|b| b.is_ascii_digit())
 }

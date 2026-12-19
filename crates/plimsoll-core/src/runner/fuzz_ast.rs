@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use crate::limits::{is_valid_fuzz_int_range, is_valid_fuzz_len_range, is_valid_fuzz_runs};
 use crate::runner::literals::{expr_mentions_ident, translate_core_expr_to_rust};
+use crate::spec::core03_syntax::parse_fuzz_bound_i128;
 use crate::spec::{PointerWidth, SpecDocument, SpecFunction, SpecFuzz};
 
 /// Validated deterministic input generator for a single `#### Fuzz` variable.
@@ -94,6 +95,11 @@ pub fn parse_fuzz_block(
         ));
     }
 
+    let const_map: BTreeMap<&str, &str> = spec
+        .constants
+        .iter()
+        .map(|c| (c.name.as_str(), c.raw_value.as_str()))
+        .collect();
     let mut generators = BTreeMap::new();
     for (var_name, raw_gen) in &fuzz.generators {
         let inferred_ty = infer_var_rust_type(var_name, spec_fn, spec);
@@ -102,6 +108,7 @@ pub fn parse_fuzz_block(
             raw_gen,
             inferred_ty.as_deref(),
             spec.limits.pointer_width,
+            &const_map,
         )?;
         generators.insert(var_name.clone(), parsed_gen);
     }
@@ -182,6 +189,7 @@ fn parse_generator(
     raw: &str,
     inferred_ty: Option<&str>,
     ptr_width: PointerWidth,
+    constants: &BTreeMap<&str, &str>,
 ) -> Result<FuzzGenerator, String> {
     let trimmed = raw.trim();
     if trimmed == "bool" || trimmed == "bool()" {
@@ -199,7 +207,7 @@ fn parse_generator(
     let inner = trimmed[open + 1..trimmed.len() - 1].trim();
     match kind {
         "int" | "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize" => {
-            let (lo, hi) = parse_i64_range(inner, var_name)?;
+            let (lo, hi) = parse_i64_range(inner, var_name, constants)?;
             if !is_valid_fuzz_int_range(lo, hi) {
                 return Err(format!(
                     "Fuzz int range {lo}..={hi} for '{var_name}' is inverted (lo > hi)"
@@ -217,7 +225,7 @@ fn parse_generator(
             Ok(FuzzGenerator::Int { lo, hi, rust_ty })
         }
         "bytes" => {
-            let (lo, hi) = parse_u64_range(inner, var_name)?;
+            let (lo, hi) = parse_u64_range(inner, var_name, constants)?;
             if !is_valid_fuzz_len_range(lo, hi) {
                 return Err(format!(
                     "Fuzz bytes length range {lo}..={hi} for '{var_name}' must satisfy lo <= hi <= 4096"
@@ -227,7 +235,7 @@ fn parse_generator(
             Ok(FuzzGenerator::Bytes { lo, hi, owned })
         }
         "ascii" => {
-            let (lo, hi) = parse_u64_range(inner, var_name)?;
+            let (lo, hi) = parse_u64_range(inner, var_name, constants)?;
             if !is_valid_fuzz_len_range(lo, hi) {
                 return Err(format!(
                     "Fuzz ascii length range {lo}..={hi} for '{var_name}' must satisfy lo <= hi <= 4096"
@@ -240,13 +248,13 @@ fn parse_generator(
             let (len_part, val_part) = inner.split_once(',').ok_or_else(|| {
                 format!("Fuzz buf generator for '{var_name}' requires 'buf(len_lo..=len_hi, val_lo..=val_hi)'")
             })?;
-            let (len_lo, len_hi) = parse_u64_range(len_part.trim(), var_name)?;
+            let (len_lo, len_hi) = parse_u64_range(len_part.trim(), var_name, constants)?;
             if !is_valid_fuzz_len_range(len_lo, len_hi) {
                 return Err(format!(
                     "Fuzz buf length range {len_lo}..={len_hi} for '{var_name}' must satisfy lo <= hi <= 4096"
                 ));
             }
-            let (val_lo, val_hi) = parse_i64_range(val_part.trim(), var_name)?;
+            let (val_lo, val_hi) = parse_i64_range(val_part.trim(), var_name, constants)?;
             if !is_valid_fuzz_int_range(val_lo, val_hi) {
                 return Err(format!(
                     "Fuzz buf value range {val_lo}..={val_hi} for '{var_name}' is inverted"
@@ -289,31 +297,43 @@ fn infer_buf_elem_type(inferred_ty: Option<&str>, val_lo: i64, val_hi: i64) -> (
     }
 }
 
-fn parse_i64_range(raw: &str, var_name: &str) -> Result<(i64, i64), String> {
+fn parse_i64_range(
+    raw: &str,
+    var_name: &str,
+    constants: &BTreeMap<&str, &str>,
+) -> Result<(i64, i64), String> {
     let (lo_s, hi_s) = raw
         .split_once("..=")
         .ok_or_else(|| format!("expected inclusive range 'lo..=hi' in '{raw}' for '{var_name}'"))?;
-    let lo: i64 = lo_s
-        .trim()
-        .replace('_', "")
-        .parse()
+    let lo_v = parse_fuzz_bound_i128(lo_s, constants)
+        .ok_or_else(|| format!("invalid i64 lower bound '{lo_s}' for '{var_name}'"))?;
+    let lo = i64::try_from(lo_v)
         .map_err(|_| format!("invalid i64 lower bound '{lo_s}' for '{var_name}'"))?;
-    let hi: i64 = hi_s
-        .trim()
-        .replace('_', "")
-        .parse()
+    let hi_v = parse_fuzz_bound_i128(hi_s, constants)
+        .ok_or_else(|| format!("invalid i64 upper bound '{hi_s}' for '{var_name}'"))?;
+    let hi = i64::try_from(hi_v)
         .map_err(|_| format!("invalid i64 upper bound '{hi_s}' for '{var_name}'"))?;
     Ok((lo, hi))
 }
 
-fn parse_u64_range(raw: &str, var_name: &str) -> Result<(u64, u64), String> {
+fn parse_u64_range(
+    raw: &str,
+    var_name: &str,
+    constants: &BTreeMap<&str, &str>,
+) -> Result<(u64, u64), String> {
     let (lo_s, hi_s) = raw
         .split_once("..=")
         .ok_or_else(|| format!("expected inclusive range 'lo..=hi' in '{raw}' for '{var_name}'"))?;
-    let lo: u64 = lo_s.trim().replace('_', "").parse().map_err(|_| {
+    let lo_v = parse_fuzz_bound_i128(lo_s, constants).ok_or_else(|| {
         format!("invalid non-negative length lower bound '{lo_s}' for '{var_name}'")
     })?;
-    let hi: u64 = hi_s.trim().replace('_', "").parse().map_err(|_| {
+    let lo = u64::try_from(lo_v).map_err(|_| {
+        format!("invalid non-negative length lower bound '{lo_s}' for '{var_name}'")
+    })?;
+    let hi_v = parse_fuzz_bound_i128(hi_s, constants).ok_or_else(|| {
+        format!("invalid non-negative length upper bound '{hi_s}' for '{var_name}'")
+    })?;
+    let hi = u64::try_from(hi_v).map_err(|_| {
         format!("invalid non-negative length upper bound '{hi_s}' for '{var_name}'")
     })?;
     Ok((lo, hi))

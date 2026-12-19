@@ -74,7 +74,7 @@ fn verify_json_fails_closed_with_report_when_plimsoll_z3_is_missing() {
     let parsed: serde_json::Value = serde_json::from_str(&stdout).expect("valid JSON");
     assert_eq!(
         parsed["schema_version"],
-        serde_json::json!("verifiedmark-report/0.2")
+        serde_json::json!("verifiedmark-report/0.3")
     );
     assert_eq!(parsed["passed"], serde_json::json!(false));
     assert_eq!(parsed["stage"], serde_json::json!("tool"));
@@ -120,12 +120,24 @@ fn verify_cli_accepts_attestations_flag_and_emits_digests() {
     let receipts = serde_json::json!([{
         "spec": "foreign.cs.v.md",
         "report": {
-            "schema_version": "verifiedmark-report/0.2",
-            "profile": "verifiedmark-dotnet/0.2",
+            "schema_version": "verifiedmark-report/0.3",
+            "profile": "verifiedmark-dotnet/0.3",
             "passed": true,
             "stage": "ok",
             "diagnostics": [],
-            "digests": { "foreign.cs.v.md": format!("sha256:{foreign_digest}") }
+            "digests": { "foreign.cs.v.md": format!("sha256:{foreign_digest}") },
+            "evidence": [{
+                "spec": "foreign.cs.v.md",
+                "spec_digest": format!("sha256:{foreign_digest}"),
+                "core": "verifiedmark-core/0.3",
+                "profile": "verifiedmark-dotnet/0.3",
+                "effective_policy": {
+                    "permissions": { "mode": "only", "capabilities": ["pure"] },
+                    "overflow": "checked"
+                },
+                "checked_inputs": {},
+                "eligible": true
+            }]
         }
     }]);
     std::fs::write(&receipts_file, serde_json::to_string(&receipts).unwrap()).unwrap();

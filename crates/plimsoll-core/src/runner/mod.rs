@@ -8,6 +8,7 @@ mod crate_overlay;
 pub mod deps;
 mod examples;
 pub mod fuzz_ast;
+mod fuzz_codegen;
 mod literal_encoding;
 pub mod literals;
 mod macro_inputs;
@@ -15,8 +16,10 @@ pub mod prelude;
 mod proc_exec;
 pub mod scenario_ast;
 pub mod scenario_call;
+mod scenario_then;
 mod scope_audit;
 pub mod sequence_ast;
+pub(crate) mod sequence_bind;
 pub mod sequence_exec;
 mod sequence_qualify;
 pub mod sim_runtime;
@@ -141,7 +144,14 @@ pub(crate) fn run_scenarios_and_fuzz_with_extra(
             ),
         }
         for sc in &spec_fn.scenarios {
-            match parse_scenario(&spec_fn.name, spec_fn.line, sc, module, &host_trait_names) {
+            match parse_scenario(
+                &spec_fn.name,
+                spec_fn.line,
+                sc,
+                module,
+                &spec.functions,
+                &host_trait_names,
+            ) {
                 Ok(parsed) => parsed_scenarios.push(parsed),
                 Err(msg) => outcome.diagnostics.push(
                     Diagnostic::error("scenario", msg)

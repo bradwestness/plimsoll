@@ -1,4 +1,4 @@
-//! Stdio JSON-RPC 2.0 MCP oracle server conforming to VerifiedMark `ORACLE.md` (`v0.2`).
+//! Stdio JSON-RPC 2.0 MCP oracle server conforming to VerifiedMark `ORACLE.md` (`v0.3`).
 
 use std::collections::BTreeSet;
 use std::io::{BufRead, Write};
@@ -11,7 +11,7 @@ use crate::smt::{Z3Config, Z3ProvisionEnv, resolve_z3};
 use crate::spec::{OverflowMode, VerifyReport, parse_document};
 use crate::{AST_SCHEMA_VERSION, PROFILE_ID, PlimsollError};
 
-/// Returns the concise Markdown authoring guide for Plimsoll (`verifiedmark-rust/0.2`).
+/// Returns the concise Markdown authoring guide for Plimsoll (`verifiedmark-rust/0.3`).
 pub fn guide_markdown() -> &'static str {
     guide_markdown_for_topic("all")
 }
@@ -21,7 +21,7 @@ pub fn guide_markdown() -> &'static str {
 pub fn guide_markdown_for_topic(topic: &str) -> &'static str {
     match topic {
         "spec" => {
-            "# Plimsoll Spec Structure (`verifiedmark-rust/0.2`)\n\n\
+            "# Plimsoll Spec Structure (`verifiedmark-rust/0.3`)\n\n\
             - Sections: `## Permissions` (`Only:`/`Allow:`/`Deny:`), `## Constants`, `## Invariants`, \
               `## Limits` (`Overflow: checked|unbounded|bv`, `Panic: forbid|allow`, `Pointer width: 64|32|portable`), \
               `## Implements`, `## Imports`, `## Bindings`, `## Dependencies`, `## State Machine`, \
@@ -30,7 +30,7 @@ pub fn guide_markdown_for_topic(topic: &str) -> &'static str {
               plus Rust tokens `unsafe`, `env`, `process`, `threads`.\n"
         }
         "contracts" => {
-            "# Plimsoll Contracts (`verifiedmark-rust/0.2`)\n\n\
+            "# Plimsoll Contracts (`verifiedmark-rust/0.3`)\n\n\
             - Clauses: `- Given <expr>`, `- Returns <expr>`, `- When <cond>, returns <post>` (backtick-quoted).\n\
             - `result` is out of scope in `- Given` and `- When` conditions.\n\
             - Logical operators: `not`, `and`, `or`, `implies` (never `!`, `&&`, `||`, `=>`).\n\
@@ -38,14 +38,14 @@ pub fn guide_markdown_for_topic(topic: &str) -> &'static str {
               `is_ascii_printable`, `is_ascii_alphanumeric`, `has_control_chars`.\n"
         }
         "workflow" => {
-            "# Plimsoll Workflow (`verifiedmark-rust/0.2`)\n\n\
+            "# Plimsoll Workflow (`verifiedmark-rust/0.3`)\n\n\
             1. Update `<module>.rs.v.md` first before editing `<module>.rs`.\n\
             2. Add `plimsoll` under `[dev-dependencies]` for `plimsoll::spec_tests!` (zero runtime dep).\n\
             3. Run `verifiedmark_parse` -> `verifiedmark_prove_fn` -> `verifiedmark_verify` until `passed == true`.\n\
             4. Run `cargo test` to execute inline GFM example tables.\n"
         }
         _ => {
-            "# Plimsoll Agent Guide (`verifiedmark-rust/0.2`)\n\n\
+            "# Plimsoll Agent Guide (`verifiedmark-rust/0.3`)\n\n\
             1. Author or update `<module>.rs.v.md` FIRST (capabilities, limits, contracts, `## State Machine`, examples).\n\
             2. Implement the verified Rust module in the paired `<module>.rs` file (standard `pub mod <module>;`, zero runtime dependency).\n\
             3. Under `- Only: pure`, never use `unsafe`, ambient `std::{fs,net,io,env,process,time,thread}`, `println!`, interior-mutable `static`s, or default-RandomState `HashMap`/`HashSet` (use `BTreeMap`/`BTreeSet`).\n\
@@ -127,7 +127,7 @@ fn tools_list_payload() -> Value {
         "tools": [
             {
                 "name": "verifiedmark_verify",
-                "description": "Run the full VerifiedMark verification pipeline on a spec file or workspace directory and return verifiedmark-report/0.2 JSON.",
+                "description": "Run the full VerifiedMark verification pipeline on a spec file or workspace directory and return verifiedmark-report/0.3 JSON.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["path"],
@@ -143,7 +143,7 @@ fn tools_list_payload() -> Value {
             },
             {
                 "name": "verifiedmark_prove_fn",
-                "description": "Run fast targeted SMT proving for one or more functions in a specification/implementation pair and return verifiedmark-report/0.2 JSON.",
+                "description": "Run fast targeted SMT proving for one or more functions in a specification/implementation pair and return verifiedmark-report/0.3 JSON.",
                 "inputSchema": {
                     "type": "object",
                     "required": ["path"],
@@ -163,7 +163,7 @@ fn tools_list_payload() -> Value {
             },
             {
                 "name": "verifiedmark_parse",
-                "description": "Parse a VerifiedMark specification (from disk or inline Markdown) into verifiedmark-ast/0.2 JSON without invoking SMT solvers.",
+                "description": "Parse a VerifiedMark specification (from disk or inline Markdown) into verifiedmark-ast/0.3 JSON without invoking SMT solvers.",
                 "inputSchema": {
                     "type": "object",
                     "additionalProperties": false,

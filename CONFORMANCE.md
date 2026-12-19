@@ -1,18 +1,18 @@
 # VerifiedMark Conformance (`plimsoll`)
 
-This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.2.4` (`a025b2b8`, commit `a025b2b819ebeb2fa2d747ce01bcbe3bc9378dea`) specification suite and conformance corpus.
+This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.3` draft (`f123861b`, commit `f123861bc2d4a1dc87532f2a4efddd94caabbf10`) specification suite and conformance corpus.
 
 ## Supported Specification Surfaces
 
 | Surface | Target Version | Status |
 | :--- | :--- | :--- |
-| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.2` | Conformant |
-| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.2` | Conformant |
-| AST Schema (`schemas/ast.v0.2.schema.json`) | `verifiedmark-ast/0.2` | Conformant |
-| Verification Report (`schemas/verify-report.v0.2.schema.json`) | `verifiedmark-report/0.2` | Conformant |
-| MCP Oracle Contract (`schemas/oracle-mcp.v0.2.schema.json`) | `verifiedmark-oracle-mcp/0.2` | Conformant |
+| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.3` | Conformant (draft) |
+| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.3` | Conformant (draft) |
+| AST Schema (`schemas/ast.v0.3.schema.json`) | `verifiedmark-ast/0.3` | Conformant (draft) |
+| Verification Report (`schemas/verify-report.v0.3.schema.json`) | `verifiedmark-report/0.3` | Conformant (draft) |
+| MCP Oracle Contract (`schemas/oracle-mcp.v0.3.schema.json`) | `verifiedmark-oracle-mcp/0.3` | Conformant (draft) |
 
-## Core `0.2` Coverage Matrix
+## Core `0.3` Coverage Matrix
 
 | Area | Spec Section | Status & Notes |
 | :--- | :--- | :--- |
@@ -20,16 +20,16 @@ This document records **Plimsoll**'s conformance against the [VerifiedMark](http
 | Capabilities & Monotonic Narrowing | Core §4 | Closed allowlist (`- Only:`), `- Allow:`, `- Deny:`; `alloc` confinement enforced across leaf specs and crate manifests. |
 | Behavioral Contracts, Modular Calls, Anti-Circularity | Core §6 | SMT-backed (`Z3`) proofs with anti-circularity watermarks, string UTF-8 length soundness, bounded loops (`for` unrolling + `// @invariant:`), and `forall`. |
 | Verification Limits (`Overflow`, `Panic`, `Pointer width`) | Core §7, Rust §3 | `checked` (default), `unbounded`, `bv`; `Panic: forbid\|allow`; `Pointer width: 64\|32\|portable` (proves and fuzzes both 32-bit and 64-bit bounds under `portable`). |
-| Examples, `#### Case`, `@file`, `#### Fuzz`, `#### Scenario`, `#### Simulate` | Core §8 | Compiled and executed through Cargo-aware runner with deterministic seeded `SimHost` / zero-dep local host trait bridging. |
+| Examples, `#### Case`, `@file`, `#### Fuzz`, `#### Scenario`, `#### Simulate` | Core §8 | Compiled and executed through Cargo-aware runner with deterministic seeded `SimHost` / zero-dep local host trait bridging, 1-run fuzz endpoint validation, scoped HTTP call counts (`was called <N> times [in last call]`), modeled failure assertions (`fails with`), and immutable `#### Simulate` `let` bindings. |
 | `## State Machine` / `#### State Machine` | Core §9.1, Rust §5 | Exhaustive SMT transition equivalence, reachability/dead-end checks, `- Verify:`, `- Terminal check:`, `- Accepted:`/`- Rejected:`, inherent/trait methods, and full Rust transition signature set (`(State, State) -> bool`, `(State, Event) -> bool \| Option<State> \| Result<State, E> \| State \| PayloadEnum`, `(&mut State, Event) -> bool \| Result<(), E>`). Discharges panic, overflow, and portable pointer-width obligations inside transition bodies. |
-| `## Sequence` / `#### Sequence` | Core §9.2 | Validates participant bindings, rejects ambiguous duplicate exports, executes calls, checks typed returns / `_` / `any` wildcards, and asserts `Note ...: stdout "..."` at `stage: "scenario"`. |
+| `## Sequence` / `#### Sequence` | Core §9.2 | Parses `participant`/`actor <Alias> as <workspace/module>`, rejects duplicate aliases at `parse`, resolves multi-receiver workspace targets at `dependencies` before export lookup, allows unbound external callers, executes nested/flat calls, checks typed returns / `_` / `any` wildcards, and asserts `Note ...: stdout "..."` at `stage: "scenario"`. |
 | `## Topology` | Core §9.3 | Validates Mermaid `flowchart LR\|RL\|TB\|TD\|BT` edges, capability labels, cycle freedom, and closed-world parity against `## Imports` and Rust module dependencies at `stage: "dependencies"`. |
-| `## Interface`, `## Implements`, `## Bindings`, `## Imports` | Core §10, Rust §6 | Behavioral subtyping via SMT overlay, type-qualified bindings, local and cross-profile `## Imports` receipts (`<spec>.verified.json` sidecar and `--attestations <file>` with `sha256:` / `blake3:` digest validation, capability attenuation, and cycle detection). |
+| `## Interface`, `## Implements`, `## Bindings`, `## Imports` | Core §10, Rust §6 | Behavioral subtyping via SMT overlay, type-qualified bindings, local and cross-profile `## Imports` receipts (`<spec>.verified.json` sidecar and `--attestations <file>` validating `verifiedmark-report/0.3` `evidence[]`: `passed`, `eligible`, `spec_digest`, `core`, `profile`, `checked_inputs`, optional `artifact`, `effective_policy.overflow`, and monotonic permissions subset, plus cycle detection). |
 | `## Tests` | Core §11.1 | Compiles and executes zero-arg `-> bool` and `-> ()` / `unit` test functions at `stage: "scenario"`; enforces exclusion from production library exports and production `## Imports`. |
 | `## Expect Failure` | Core §11.2 | Evaluates matching stage/substring including `Stage: parse`; inconclusive solver (`unknown`/`timeout`) and runner timeout outcomes (`code: "inconclusive"`) never satisfy `## Expect Failure`. |
-| Verification Report & `digests` | `ORACLE.md` §1.3 | Emits `verifiedmark-report/0.2` JSON with `sha256:<64 hex>` spec digests and deterministic witnesses. |
+| Verification Report, `digests` & `evidence[]` | `ORACLE.md` §1.3 | Emits `verifiedmark-report/0.3` JSON with `sha256:<64 hex>` spec digests, structured per-subject federation `evidence[]`, and deterministic witnesses. |
 
-## Rust Profile `0.2` Coverage
+## Rust Profile `0.3` Coverage
 
 - **Arithmetic & Shifts (`profiles/rust.md` §2.1):** Checked plain `+`, `-`, `*`, unary `-`, `/`, `%`, and shift-bounds (`0 <= rhs < bit_width` for plain `<<`/`>>` under both `checked` and `bv`); explicit `.checked_{add,sub,mul,div,rem,neg,shl,shr}`, `.saturating_{add,sub,mul}`, `.wrapping_{add,sub,mul,neg,shl,shr}` (under both `checked` and `bv`), and `.abs_diff`.
 - **Borrow & Frame Conditions:** `&mut` parameters and `&mut self` with `old(...)` pre-state bindings and entry/exit `## Invariants` enforcement.
@@ -59,5 +59,7 @@ python3 /path/to/verifiedmark/scripts/check-shared-execution.py --wide rust \
 python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-gates rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
 python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-core rust \
+  ./target/debug/cargo-plimsoll plimsoll verify --json
+python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-03 rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
 ```

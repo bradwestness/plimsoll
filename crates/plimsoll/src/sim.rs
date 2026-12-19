@@ -42,6 +42,7 @@ pub struct SimHost {
     db: BTreeMap<String, Vec<u8>>,
     http_routes: BTreeMap<(String, String), HttpStub>,
     http_calls: Vec<RecordedHttpCall>,
+    unmocked_http_calls: usize,
 }
 
 impl SimHost {
@@ -60,6 +61,7 @@ impl SimHost {
             db: BTreeMap::new(),
             http_routes: BTreeMap::new(),
             http_calls: Vec::new(),
+            unmocked_http_calls: 0,
         }
     }
 
@@ -232,13 +234,21 @@ impl SimHost {
         match self.http_routes.get(&(verb.clone(), url.to_string())) {
             Some(HttpStub::Response(resp)) => Ok(resp.clone()),
             Some(HttpStub::Timeout) => Err(format!("virtual HTTP timeout: {verb} {url}")),
-            None => Err(format!("unmocked virtual HTTP route: {verb} {url}")),
+            None => {
+                self.unmocked_http_calls = self.unmocked_http_calls.saturating_add(1);
+                Err(format!("unmocked virtual HTTP route: {verb} {url}"))
+            }
         }
     }
 
     /// Returns all outbound HTTP requests recorded by this host.
     pub fn http_calls(&self) -> &[RecordedHttpCall] {
         &self.http_calls
+    }
+
+    /// Returns the number of outbound HTTP requests that hit an unmocked route.
+    pub fn unmocked_http_count(&self) -> usize {
+        self.unmocked_http_calls
     }
 }
 

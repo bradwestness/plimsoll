@@ -698,21 +698,44 @@ fn crate_dependencies_cross_check_local_path_dep_manifest_and_blake3_foreign_rec
         rep_aligned.passed,
         "aligned local path dep manifest should pass: {rep_aligned:?}"
     );
+}
 
-    // 2. Foreign receipt validation with `blake3:` digest.
+#[test]
+fn foreign_receipt_validates_blake3_digest() {
+    let opts = VerifyOptions {
+        z3: Z3Config {
+            cache_dir: None,
+            ..Z3Config::default()
+        },
+        ..VerifyOptions::default()
+    };
     let foreign_tmp = TempDir::new().expect("foreign tempdir");
     let foreign_spec_content = "# Pricing/Tax\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `tax(x: i32) -> i32`\n";
     write_file(foreign_tmp.path(), "tax.cs.v.md", foreign_spec_content);
     let b3 = blake3_hex(foreign_spec_content.as_bytes());
     let receipt = format!(
         r#"{{
-  "schema_version": "verifiedmark-report/0.2",
-  "profile": "verifiedmark-dotnet/0.2",
+  "schema_version": "verifiedmark-report/0.3",
+  "profile": "verifiedmark-dotnet/0.3",
   "passed": true,
   "stage": "ok",
   "summary": {{ "specs_checked": 1, "proofs_proved": 1 }},
   "diagnostics": [],
-  "digests": {{ "tax.cs.v.md": "blake3:{b3}" }}
+  "digests": {{ "tax.cs.v.md": "blake3:{b3}" }},
+  "evidence": [
+    {{
+      "spec": "tax.cs.v.md",
+      "spec_digest": "blake3:{b3}",
+      "core": "verifiedmark-core/0.3",
+      "profile": "verifiedmark-dotnet/0.3",
+      "effective_policy": {{
+        "permissions": {{ "mode": "only", "capabilities": ["pure"] }},
+        "overflow": "checked"
+      }},
+      "checked_inputs": {{}},
+      "eligible": true
+    }}
+  ]
 }}"#
     );
     write_file(foreign_tmp.path(), "tax.cs.v.md.verified.json", &receipt);

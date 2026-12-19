@@ -2,6 +2,7 @@
 
 mod completeness_stage;
 mod discovery;
+mod evidence;
 pub(crate) mod stages;
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -11,11 +12,11 @@ use serde_json::{Value, json};
 
 use discovery::discover_specs_checked;
 pub use discovery::{companion_impl_path, discover_specs};
+use evidence::record_evidence_if_ok;
 
 use crate::analyzer::{check_capabilities, check_exports, collect_module};
 use crate::manifest::bindings::{verify_bindings, verify_implements};
 use crate::manifest::deps_audit::find_dependencies_section;
-use crate::manifest::digests::{relative_digest_key, sha256_prefixed};
 use crate::manifest::imports::verify_imports;
 use crate::manifest::topology::verify_topology;
 use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
@@ -26,12 +27,13 @@ use crate::pipeline::stages::{
     finalize_expect_failure, finalize_expect_failure_with, run_exec_stages, run_proof_stage,
     verify_tests_spec,
 };
+use crate::runner::sequence_bind::verify_sequence_dependencies;
 use crate::smt::Z3Config;
 use crate::smt::registry::{VerifiedModuleEntry, VerifiedRegistry};
 use crate::smt::verify::parse_int_constant;
 use crate::spec::{
-    Diagnostic, DocumentKind, OverflowMode, Severity, SpecDocument, ToolInfo, VerifyReport,
-    VerifySummary, parse_document,
+    Diagnostic, DocumentKind, OverflowMode, Severity, SpecDocument, ToolInfo, VerificationEvidence,
+    VerifyReport, VerifySummary, parse_document,
 };
 use crate::{PROFILE_ID, PlimsollError, REPORT_SCHEMA_VERSION};
 
@@ -79,9 +81,10 @@ pub(crate) struct RunCounters {
     pub(crate) summary: VerifySummary,
     pub(crate) scenarios_passed: usize,
     pub(crate) digests: BTreeMap<String, String>,
+    pub(crate) evidence: Vec<VerificationEvidence>,
 }
 
-/// Verifies all `*.rs.v.md` specs under `paths` and returns a canonical `verifiedmark-report/0.2`.
+/// Verifies all `*.rs.v.md` specs under `paths` and returns a canonical `verifiedmark-report/0.3`.
 pub fn verify_paths(
     paths: &[PathBuf],
     opts: &VerifyOptions,
@@ -130,6 +133,7 @@ pub fn verify_paths(
         diagnostics,
         reports: None,
         digests: (!counters.digests.is_empty()).then_some(counters.digests),
+        evidence: (!counters.evidence.is_empty()).then_some(counters.evidence),
         extensions,
     })
 }
@@ -161,7 +165,15 @@ fn verify_single_spec(
             parsed.diagnostics,
             out_diags,
         );
-        record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
+        record_evidence_if_ok(
+            spec_path,
+            &raw_bytes,
+            None,
+            None,
+            opts,
+            &out_diags[prev_out_len..],
+            counters,
+        );
         return Ok(());
     };
     let (mut spec, mut spec_diags) = compose_with_ancestors(spec_path, &raw_spec, &display)?;
@@ -169,29 +181,39 @@ fn verify_single_spec(
         spec.limits.overflow = ov;
         spec.limits.overflow_explicit = true;
     }
-    if !spec_diags.is_empty() {
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-        record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
-        return Ok(());
+    let impl_path = opts
+        .implementation_path
+        .clone()
+        .or_else(|| companion_impl_path(spec_path));
+    if spec_diags.is_empty() {
+        verify_composed_spec(
+            spec_path,
+            impl_path.as_deref(),
+            &spec,
+            &display,
+            opts,
+            registry,
+            &mut spec_diags,
+            counters,
+        )?;
     }
-
-    verify_composed_spec(
-        spec_path,
-        &spec,
-        &display,
-        opts,
-        registry,
-        &mut spec_diags,
-        counters,
-    )?;
     finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-    record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
+    record_evidence_if_ok(
+        spec_path,
+        &raw_bytes,
+        Some(&spec),
+        impl_path.as_deref(),
+        opts,
+        &out_diags[prev_out_len..],
+        counters,
+    );
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
 fn verify_composed_spec(
     spec_path: &Path,
+    impl_path: Option<&Path>,
     spec: &SpecDocument,
     display: &str,
     opts: &VerifyOptions,
@@ -199,22 +221,15 @@ fn verify_composed_spec(
     spec_diags: &mut Vec<Diagnostic>,
     counters: &mut RunCounters,
 ) -> Result<(), PlimsollError> {
-    let impl_path = opts
-        .implementation_path
-        .clone()
-        .or_else(|| companion_impl_path(spec_path));
-
-    // Stage 2: federated `## Imports` + closed-world `## Topology` verification
+    // Stage 2: federated `## Imports`, closed-world `## Topology`, & sequence receiver bindings
     if !spec.imports.is_empty() {
         spec_diags.extend(verify_imports(spec_path, spec, display, opts, registry)?);
     }
     if spec_diags.is_empty() && spec.topology.is_some() {
-        spec_diags.extend(verify_topology(
-            spec_path,
-            impl_path.as_deref(),
-            spec,
-            display,
-        )?);
+        spec_diags.extend(verify_topology(spec_path, impl_path, spec, display)?);
+    }
+    if spec_diags.is_empty() && !spec.sequences.is_empty() {
+        spec_diags.extend(verify_sequence_dependencies(spec_path, spec, display));
     }
     if !spec_diags.is_empty() {
         return Ok(());
@@ -235,14 +250,7 @@ fn verify_composed_spec(
 
     if spec.document_kind != DocumentKind::Behavior {
         return verify_non_behavior_spec(
-            spec_path,
-            impl_path.as_deref(),
-            spec,
-            display,
-            opts,
-            registry,
-            spec_diags,
-            counters,
+            spec_path, impl_path, spec, display, opts, registry, spec_diags, counters,
         );
     }
 
@@ -264,25 +272,8 @@ fn verify_composed_spec(
     }
 
     verify_behavior_impl(
-        spec_path, &impl_path, spec, display, opts, registry, spec_diags, counters,
+        spec_path, impl_path, spec, display, opts, registry, spec_diags, counters,
     )
-}
-
-fn record_digest_if_ok(
-    spec_path: &Path,
-    raw_bytes: &[u8],
-    prev_out_len: usize,
-    out_diags: &[Diagnostic],
-    counters: &mut RunCounters,
-) {
-    if !out_diags[prev_out_len..]
-        .iter()
-        .any(|d| d.severity == Severity::Error)
-    {
-        counters
-            .digests
-            .insert(relative_digest_key(spec_path), sha256_prefixed(raw_bytes));
-    }
 }
 
 #[allow(clippy::too_many_arguments)]

@@ -2,23 +2,22 @@
 
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
-use crate::analyzer::{ParsedModule, collect_module};
-use crate::pipeline::companion_impl_path;
+use crate::analyzer::ParsedModule;
 use crate::runner::compile::{CompiledTargetExtra, ExtraRustModule, run_harness_with_extra};
 use crate::runner::literals::{emit_byte_slice_expr, emit_str_expr};
 use crate::runner::prelude::HARNESS_PRELUDE;
 use crate::runner::scenario_ast::{HostInjection, HostParamKind};
 use crate::runner::sequence_ast::{
-    ParsedSequence, SequenceModuleProvider, SequenceReturnExpect, SequenceStep, normalize_ident,
-    parse_sequence,
+    ParsedSequence, SequenceReturnExpect, SequenceStep, parse_sequence,
 };
+use crate::runner::sequence_bind::resolve_sequence_providers;
 use crate::runner::sim_runtime::{LocalHostTrait, discover_host_traits, emit_host_trait_bridges};
 use crate::runner::{
     ScenarioOutcome, collect_harness_results, file_has_no_std_attr, harness_error_diag,
 };
-use crate::spec::{Diagnostic, SpecDocument, parse_document};
+use crate::spec::{Diagnostic, SpecDocument};
 
 /// Executes all `## Sequence` / `#### Sequence` blocks in `spec` at `stage = "scenario"`.
 #[allow(clippy::too_many_arguments)]
@@ -74,7 +73,8 @@ pub(crate) fn run_sequences_with_extra(
     let local_host_traits = discover_host_traits(syn_file);
     let local_trait_names: BTreeSet<String> =
         local_host_traits.iter().map(|t| t.name.clone()).collect();
-    let (providers, extra_modules) = build_providers(spec, module, spec_path, &local_trait_names);
+    let (providers, extra_modules) =
+        resolve_sequence_providers(spec, module, spec_path, &local_trait_names);
 
     let mut parsed_seqs = Vec::new();
     for (idx, seq) in spec.sequences.iter().enumerate() {
@@ -142,105 +142,6 @@ pub(crate) fn run_sequences_with_extra(
     (outcome, Some(run.stdout))
 }
 
-fn build_providers(
-    spec: &SpecDocument,
-    local_module: &ParsedModule,
-    spec_path: &Path,
-    local_trait_names: &BTreeSet<String>,
-) -> (Vec<SequenceModuleProvider>, Vec<ExtraRustModule>) {
-    let mut providers = Vec::new();
-    let mut extra_modules = Vec::new();
-
-    let mut local_aliases = aliases_for_spec(spec_path, &spec.name, None);
-    local_aliases.insert(normalize_ident("self"));
-    providers.push(SequenceModuleProvider {
-        crate_alias: "plimsoll_target".to_string(),
-        display_name: spec.name.clone(),
-        aliases: local_aliases,
-        module: local_module.clone(),
-        host_traits: local_trait_names.clone(),
-    });
-
-    let owner_dir = spec_path.parent().unwrap_or_else(|| Path::new("."));
-    let mut seen_paths: BTreeSet<PathBuf> = BTreeSet::new();
-    if let Ok(c) = std::fs::canonicalize(spec_path) {
-        seen_paths.insert(c);
-    }
-
-    for (idx, imp) in spec.imports.iter().enumerate() {
-        if !imp.path.ends_with(".rs.v.md") {
-            continue;
-        }
-        let target_spec = owner_dir.join(&imp.path);
-        let Ok(target_canon) = std::fs::canonicalize(&target_spec) else {
-            continue;
-        };
-        if !seen_paths.insert(target_canon.clone()) {
-            continue;
-        }
-        let Some(target_rs) = companion_impl_path(&target_canon).filter(|p| p.is_file()) else {
-            continue;
-        };
-        let Ok(spec_text) = std::fs::read_to_string(&target_canon) else {
-            continue;
-        };
-        let Some(imp_spec) = parse_document(&spec_text, None).spec else {
-            continue;
-        };
-        let Ok(rs_src) = std::fs::read_to_string(&target_rs) else {
-            continue;
-        };
-        let Ok(imp_syn) = syn::parse_file(&rs_src) else {
-            continue;
-        };
-        let imp_mod = collect_module(&imp_syn);
-        let imp_traits: BTreeSet<String> = discover_host_traits(&imp_syn)
-            .into_iter()
-            .map(|t| t.name)
-            .collect();
-        let crate_alias = format!("plimsoll_seq_dep_{idx}");
-        let aliases = aliases_for_spec(&target_canon, &imp_spec.name, imp.alias.as_deref());
-        providers.push(SequenceModuleProvider {
-            crate_alias: crate_alias.clone(),
-            display_name: imp.alias.clone().unwrap_or_else(|| imp_spec.name.clone()),
-            aliases,
-            module: imp_mod,
-            host_traits: imp_traits,
-        });
-        extra_modules.push(ExtraRustModule {
-            alias: crate_alias,
-            rs_src,
-            has_no_std_attr: file_has_no_std_attr(&imp_syn),
-        });
-    }
-
-    (providers, extra_modules)
-}
-
-fn aliases_for_spec(
-    path: &Path,
-    spec_name: &str,
-    explicit_alias: Option<&str>,
-) -> BTreeSet<String> {
-    let mut set = BTreeSet::new();
-    if let Some(a) = explicit_alias {
-        set.insert(normalize_ident(a));
-    }
-    set.insert(normalize_ident(spec_name));
-    for seg in spec_name.split('/') {
-        let norm = normalize_ident(seg);
-        if !norm.is_empty() {
-            set.insert(norm);
-        }
-    }
-    if let Some(name) = path.file_name().and_then(|n| n.to_str())
-        && let Some(stem) = name.strip_suffix(".rs.v.md")
-    {
-        set.insert(normalize_ident(stem));
-    }
-    set
-}
-
 fn generate_sequence_harness(
     sequences: &[ParsedSequence],
     host_traits: &[LocalHostTrait],
@@ -276,19 +177,18 @@ fn emit_sequence_fn(
     out.push_str("        let mut __host = plimsoll::sim::SimHost::new(__seq_seed);\n");
     out.push_str("        let mut __stdout_mark: usize = 0;\n");
 
-    let mut call_counter = 0usize;
     for (step_idx, step) in seq.steps.iter().enumerate() {
         let step_no = step_idx + 1;
         match step {
             SequenceStep::Call {
+                call_id,
                 crate_alias,
                 fn_name,
                 inject_host,
                 args,
                 ..
             } => {
-                call_counter += 1;
-                let res_var = format!("__seq_res_{call_counter}");
+                let res_var = format!("__seq_res_{call_id}");
                 out.push_str("        __stdout_mark = __host.stdout().len();\n");
                 let mut full_args = Vec::with_capacity(args.len() + 1);
                 match inject_host {
@@ -317,8 +217,8 @@ fn emit_sequence_fn(
                     full_args.join(", ")
                 );
             }
-            SequenceStep::ReturnCheck { expect } => {
-                let res_var = format!("__seq_res_{call_counter}");
+            SequenceStep::ReturnCheck { call_id, expect } => {
+                let res_var = format!("__seq_res_{call_id}");
                 match expect {
                     SequenceReturnExpect::Any => {
                         let _ = writeln!(out, "        let _ = &{res_var};");

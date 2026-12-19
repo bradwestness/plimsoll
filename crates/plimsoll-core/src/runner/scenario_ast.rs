@@ -4,11 +4,13 @@ use std::collections::BTreeSet;
 
 use crate::analyzer::ParsedModule;
 use crate::runner::literals::{
-    emit_byte_slice_expr, parse_exact_bytes_literal, parse_exact_utf8_literal,
-    parse_quoted_literal, translate_core_expr_to_rust, validate_rfc3339_utc,
+    parse_exact_bytes_literal, parse_exact_utf8_literal, translate_core_expr_to_rust,
+    validate_rfc3339_utc,
 };
 use crate::runner::scenario_call::parse_when;
-use crate::spec::{SpecScenario, SpecScenarioStep};
+pub(crate) use crate::runner::scenario_then::parse_then;
+use crate::runner::scenario_then::{parse_bracket_store, parse_http_method_url};
+use crate::spec::{SpecContractKind, SpecFunction, SpecScenario, SpecScenarioStep};
 
 /// Whether an injected host parameter expects `plimsoll::sim::SimHost` directly or a local trait.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -107,6 +109,10 @@ pub enum WhenStep {
         inject_host: HostInjection,
         /// Emitted Rust argument expressions (excluding injected host).
         args: Vec<String>,
+        /// Non-host parameter names corresponding to `args` (used for precondition validation).
+        param_names: Vec<String>,
+        /// Translated `- Given` preconditions checked so violated preconditions never satisfy `fails with`.
+        given_checks: Vec<String>,
         /// Compact Rust return type string of the callee.
         return_type: String,
     },
@@ -177,12 +183,35 @@ pub enum ThenStep {
         /// Exact expected request body bytes.
         body: Vec<u8>,
     },
+    /// `http <METHOD> "<url>" was called <N> times` (cumulative across scenario).
+    HttpCalledTimes {
+        /// Uppercase HTTP method.
+        method: String,
+        /// Target URL.
+        url: String,
+        /// Exact expected call count.
+        expected_count: usize,
+    },
+    /// `http <METHOD> "<url>" was called <N> times in last call` (scoped to latest invocation).
+    HttpCalledTimesInLastCall {
+        /// Uppercase HTTP method.
+        method: String,
+        /// Target URL.
+        url: String,
+        /// Exact expected call count in the most recent call.
+        expected_count: usize,
+    },
     /// `http <METHOD> "<url>" was not called`
     HttpNotCalled {
         /// Uppercase HTTP method.
         method: String,
         /// Target URL.
         url: String,
+    },
+    /// `fails with "<fault>"` asserting the most recent invocation ended with modeled `<fault>`.
+    FailsWith {
+        /// Expected modeled fault name.
+        fault: String,
     },
 }
 
@@ -216,6 +245,7 @@ pub fn parse_scenario(
     line: usize,
     scenario: &SpecScenario,
     module: &ParsedModule,
+    spec_fns: &[SpecFunction],
     host_traits: &BTreeSet<String>,
 ) -> Result<ParsedScenario, String> {
     if scenario.steps.is_empty() {
@@ -224,6 +254,10 @@ pub fn parse_scenario(
             scenario.label
         ));
     }
+    let has_fails_with = scenario.steps.iter().any(|s| {
+        s.kind == "then"
+            && (s.expression.trim() == "fails" || s.expression.trim().starts_with("fails "))
+    });
     let mut parsed_steps = Vec::with_capacity(scenario.steps.len());
     let mut last_call_return_ty: Option<String> = None;
     let mut seen_seed = false;
@@ -233,7 +267,9 @@ pub fn parse_scenario(
         let parsed = parse_single_step(
             step,
             module,
+            spec_fns,
             host_traits,
+            has_fails_with,
             &mut last_call_return_ty,
             &mut seen_seed,
         )
@@ -252,7 +288,9 @@ pub fn parse_scenario(
 fn parse_single_step(
     step: &SpecScenarioStep,
     module: &ParsedModule,
+    spec_fns: &[SpecFunction],
     host_traits: &BTreeSet<String>,
+    has_fails_with: bool,
     last_call_return_ty: &mut Option<String>,
     seen_seed: &mut bool,
 ) -> Result<ParsedScenarioStep, String> {
@@ -269,8 +307,29 @@ fn parse_single_step(
             Ok(ParsedScenarioStep::Given(g))
         }
         "when" => {
-            let w = parse_when(expr, module, host_traits)?;
-            if let WhenStep::Call { return_type, .. } = &w {
+            let mut w = parse_when(expr, module, host_traits)?;
+            if let WhenStep::Call {
+                callee,
+                args,
+                param_names,
+                given_checks,
+                return_type,
+                ..
+            } = &mut w
+            {
+                if has_fails_with
+                    && param_names.len() == args.len()
+                    && !param_names.iter().any(|n| n == "self" || n == "_")
+                    && let Some(sf) = spec_fns.iter().find(|f| &f.name == callee)
+                {
+                    for c in &sf.contracts {
+                        if c.kind == SpecContractKind::Given
+                            && let Ok(rust_cond) = translate_core_expr_to_rust(&c.expression)
+                        {
+                            given_checks.push(rust_cond);
+                        }
+                    }
+                }
                 *last_call_return_ty = Some(return_type.clone());
             }
             Ok(ParsedScenarioStep::When(w))
@@ -353,137 +412,4 @@ fn parse_given_http(rest: &str) -> Result<GivenStep, String> {
         status,
         body,
     })
-}
-
-pub(crate) fn parse_then(
-    expr: &str,
-    last_call_return_ty: Option<&str>,
-) -> Result<ThenStep, String> {
-    if let Some(rest) = expr.strip_prefix("returns") {
-        let Some(ret_ty) = last_call_return_ty else {
-            return Err(
-                "'Then returns ...' requires a preceding 'When <fn>(...)' step".to_string(),
-            );
-        };
-        let tail = rest.trim_start();
-        if let Some(rhs) = tail.strip_prefix("==") {
-            let is_bytes_ret = matches!(ret_ty, "&[u8]" | "Vec<u8>");
-            let expected_rust = if is_bytes_ret && let Ok(bytes) = parse_exact_bytes_literal(rhs) {
-                emit_byte_slice_expr(&bytes)
-            } else {
-                translate_core_expr_to_rust(rhs.trim())?
-            };
-            return Ok(ThenStep::ReturnsEq {
-                expected_rust,
-                is_bytes_return: is_bytes_ret,
-            });
-        }
-        if let Some(rhs) = tail.strip_prefix("contains ") {
-            return Ok(ThenStep::ReturnsContains {
-                needle: parse_exact_bytes_literal(rhs)?,
-            });
-        }
-        return Err(format!("unsupported 'returns' assertion '{expr}'"));
-    }
-    if let Some(rest) = expr.strip_prefix("stdout") {
-        if last_call_return_ty.is_none() {
-            return Err("'Then stdout ...' requires a preceding 'When <fn>(...)' step".to_string());
-        }
-        let tail = rest.trim_start();
-        if let Some(rhs) = tail.strip_prefix("==") {
-            return Ok(ThenStep::StdoutEq {
-                expected: parse_exact_bytes_literal(rhs)?,
-            });
-        }
-        if let Some(rhs) = tail.strip_prefix("contains ") {
-            return Ok(ThenStep::StdoutContains {
-                needle: parse_exact_bytes_literal(rhs)?,
-            });
-        }
-        return Err(format!("unsupported 'stdout' assertion '{expr}'"));
-    }
-    if let Some((key, rest)) = parse_bracket_store(expr, "db")? {
-        if rest == "is absent" {
-            return Ok(ThenStep::DbAbsent { key });
-        }
-        let rhs = rest
-            .strip_prefix("==")
-            .ok_or_else(|| format!("expected '== <bytes>' or 'is absent' in '{expr}'"))?;
-        return Ok(ThenStep::DbEq {
-            key,
-            expected: parse_exact_bytes_literal(rhs)?,
-        });
-    }
-    if let Some((path, rest)) = parse_bracket_store(expr, "fs")? {
-        if rest == "is absent" {
-            return Ok(ThenStep::FsAbsent { path });
-        }
-        let rhs = rest
-            .strip_prefix("==")
-            .ok_or_else(|| format!("expected '== <bytes>' or 'is absent' in '{expr}'"))?;
-        return Ok(ThenStep::FsEq {
-            path,
-            expected: parse_exact_bytes_literal(rhs)?,
-        });
-    }
-    if let Some(rest) = expr.strip_prefix("http ") {
-        let (method, url, tail) = parse_http_method_url(rest)?;
-        let t = tail.trim();
-        if t == "was called" {
-            return Ok(ThenStep::HttpCalled { method, url });
-        }
-        if t == "was not called" {
-            return Ok(ThenStep::HttpNotCalled { method, url });
-        }
-        if let Some(body_raw) = t.strip_prefix("was called with ") {
-            return Ok(ThenStep::HttpCalledWith {
-                method,
-                url,
-                body: parse_exact_bytes_literal(body_raw)?,
-            });
-        }
-        return Err(format!("unsupported HTTP Then clause '{expr}'"));
-    }
-    Err(format!("unsupported Then clause '{expr}'"))
-}
-
-fn parse_bracket_store<'a>(
-    expr: &'a str,
-    prefix: &str,
-) -> Result<Option<(String, &'a str)>, String> {
-    let Some(after_prefix) = expr.strip_prefix(prefix) else {
-        return Ok(None);
-    };
-    let Some(after_bracket) = after_prefix.strip_prefix('[') else {
-        return Ok(None);
-    };
-    let (key_bytes, is_bytes, after_lit) = parse_quoted_literal(after_bracket)?;
-    if is_bytes {
-        return Err(format!("{prefix}[...] key must be a UTF-8 string literal"));
-    }
-    let key = String::from_utf8(key_bytes)
-        .map_err(|_| format!("{prefix}[...] key is not valid UTF-8"))?;
-    let after_close = after_lit
-        .trim_start()
-        .strip_prefix(']')
-        .ok_or_else(|| format!("missing ']' in '{expr}'"))?;
-    Ok(Some((key, after_close.trim())))
-}
-
-fn parse_http_method_url(rest: &str) -> Result<(String, String, &str), String> {
-    let trimmed = rest.trim_start();
-    let split = trimmed
-        .find(char::is_whitespace)
-        .ok_or_else(|| format!("expected '<METHOD> \"<url>\"' in 'http {rest}'"))?;
-    let method = trimmed[..split].to_ascii_uppercase();
-    if method.is_empty() || !method.bytes().all(|b| b.is_ascii_alphabetic()) {
-        return Err(format!("invalid HTTP method '{method}' in 'http {rest}'"));
-    }
-    let (url_bytes, is_bytes, tail) = parse_quoted_literal(&trimmed[split..])?;
-    if is_bytes {
-        return Err("HTTP URL must be a UTF-8 string literal".to_string());
-    }
-    let url =
-        String::from_utf8(url_bytes).map_err(|_| "HTTP URL is not valid UTF-8".to_string())?;
-    Ok((method, url, tail))
 }

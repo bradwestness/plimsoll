@@ -1,4 +1,4 @@
-//! State-machine parser for VerifiedMark Core `v0.2` + Rust Profile (`verifiedmark-rust/0.2`).
+//! State-machine parser for VerifiedMark Core `v0.3` + Rust Profile (`verifiedmark-rust/0.3`).
 
 mod validation;
 
@@ -260,7 +260,12 @@ impl SpecParser {
                 }
                 self.state_machines.push(sm);
             }
-            FenceOutcome::Sequence(seq) => self.sequences.push(seq),
+            FenceOutcome::Sequence(seq, errs) => {
+                for msg in errs {
+                    self.err(msg, None, None);
+                }
+                self.sequences.push(seq);
+            }
             FenceOutcome::Topology(top) => self.topology = Some(top),
         }
     }

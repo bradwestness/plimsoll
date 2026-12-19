@@ -482,7 +482,7 @@ pub fn step_order(_state: OrderState, _event: OrderEvent) -> TransitionResult {
     let rep_enum = verify_paths(&[enum_spec], &opts_no_cache()).unwrap();
     assert!(rep_enum.passed, "enum sequence should pass: {rep_enum:?}");
 
-    // (b) Ambiguous duplicate export across local + imported module via unbound participant fails!
+    // (b) Multi-receiver sequence with unbound receiver fails at `dependencies` (Core 0.3 #45).
     write_file(
         tmp.path(),
         "other_calc.rs.v.md",
@@ -508,13 +508,16 @@ pub fn step_order(_state: OrderState, _event: OrderEvent) -> TransitionResult {
 ### `compute(x: i32) -> i32`
 - Returns `result == x`
 
-## Sequence: ambiguous callee
+## Sequence: unbound multi-receiver
 ```mermaid
 sequenceDiagram
     participant Client
+    participant Local as calc/local
     participant Mystery
-    Client->>Mystery: compute(1)
-    Mystery-->>Client: 1
+    Client->>Local: compute(1)
+    Local-->>Client: 1
+    Client->>Mystery: compute(2)
+    Mystery-->>Client: 2
 ```
 ",
     );
@@ -525,8 +528,8 @@ sequenceDiagram
     );
     let rep_ambig = verify_paths(&[ambig_spec], &opts_no_cache()).unwrap();
     assert!(!rep_ambig.passed);
-    assert_eq!(rep_ambig.stage, "scenario");
-    assert!(rep_ambig.diagnostics[0].message.contains("ambiguous"));
+    assert_eq!(rep_ambig.stage, "dependencies");
+    assert!(rep_ambig.diagnostics[0].message.contains("explicit"));
 }
 
 // =========================================================================
@@ -534,14 +537,17 @@ sequenceDiagram
 // =========================================================================
 
 fn make_foreign_receipt(profile: &str, passed: bool, spec_key: &str, digest: &str) -> VerifyReport {
+    use plimsoll_core::spec::{
+        EffectivePermissions, EffectivePolicy, OverflowMode, PermissionMode, VerificationEvidence,
+    };
     let mut digests = BTreeMap::new();
     digests.insert(spec_key.to_string(), digest.to_string());
     VerifyReport {
-        schema_version: "verifiedmark-report/0.2".to_string(),
+        schema_version: "verifiedmark-report/0.3".to_string(),
         profile: profile.to_string(),
         tool: Some(ToolInfo {
             name: "foreign-verifier".to_string(),
-            version: "0.2.0".to_string(),
+            version: "0.3.0".to_string(),
         }),
         passed,
         stage: if passed {
@@ -558,6 +564,24 @@ fn make_foreign_receipt(profile: &str, passed: bool, spec_key: &str, digest: &st
         },
         reports: None,
         digests: Some(digests),
+        evidence: Some(vec![VerificationEvidence {
+            spec: spec_key.to_string(),
+            spec_digest: digest.to_string(),
+            core: "verifiedmark-core/0.3".to_string(),
+            profile: profile.to_string(),
+            effective_policy: EffectivePolicy {
+                permissions: EffectivePermissions {
+                    mode: PermissionMode::Only,
+                    capabilities: vec!["pure".to_string()],
+                    denied: Vec::new(),
+                },
+                overflow: OverflowMode::Checked,
+                limits: None,
+            },
+            checked_inputs: BTreeMap::new(),
+            artifact: None,
+            eligible: passed,
+        }]),
         extensions: None,
     }
 }
@@ -605,7 +629,7 @@ fn report_emits_digests_and_validates_cross_profile_receipts() {
     let cs_digest = sha256_prefixed(&std::fs::read(&foreign_cs).unwrap());
     let sidecar_path = tmp.path().join("pricing.cs.v.md.verified.json");
     let valid_receipt = make_foreign_receipt(
-        "verifiedmark-dotnet/0.2",
+        "verifiedmark-dotnet/0.3",
         true,
         "pricing.cs.v.md",
         &cs_digest,
@@ -658,7 +682,7 @@ fn cross_profile_receipts_reject_stale_wrong_profile_and_failing_reports() {
     let cs_digest = sha256_prefixed(&std::fs::read(&foreign_cs).unwrap());
     let sidecar_path = tmp.path().join("pricing.cs.v.md.verified.json");
     let valid_receipt = make_foreign_receipt(
-        "verifiedmark-dotnet/0.2",
+        "verifiedmark-dotnet/0.3",
         true,
         "pricing.cs.v.md",
         &cs_digest,
@@ -685,7 +709,7 @@ fn cross_profile_receipts_reject_stale_wrong_profile_and_failing_reports() {
     )
     .unwrap();
     let wrong_prof =
-        make_foreign_receipt("verifiedmark-rust/0.2", true, "pricing.cs.v.md", &cs_digest);
+        make_foreign_receipt("verifiedmark-rust/0.3", true, "pricing.cs.v.md", &cs_digest);
     std::fs::write(
         &sidecar_path,
         serde_json::to_string_pretty(&wrong_prof).unwrap(),
@@ -697,7 +721,7 @@ fn cross_profile_receipts_reject_stale_wrong_profile_and_failing_reports() {
     assert!(rep_prof.diagnostics[0].message.contains("profile"));
 
     let failed_receipt = make_foreign_receipt(
-        "verifiedmark-dotnet/0.2",
+        "verifiedmark-dotnet/0.3",
         false,
         "pricing.cs.v.md",
         &cs_digest,
@@ -723,7 +747,7 @@ fn cross_profile_receipts_reject_capability_widening_and_cycles() {
     );
     let io_digest = sha256_prefixed(&std::fs::read(&io_foreign).unwrap());
     let io_receipt = make_foreign_receipt(
-        "verifiedmark-wasm/0.2",
+        "verifiedmark-wasm/0.3",
         true,
         "io_mod.wasm.v.md",
         &io_digest,
@@ -754,7 +778,7 @@ fn cross_profile_receipts_reject_capability_widening_and_cycles() {
     );
     let cyc_digest = sha256_prefixed(&std::fs::read(&cyc_foreign).unwrap());
     let cyc_receipt = make_foreign_receipt(
-        "verifiedmark-dotnet/0.2",
+        "verifiedmark-dotnet/0.3",
         true,
         "cyc_b.cs.v.md",
         &cyc_digest,

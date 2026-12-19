@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core `0.3` / Report `0.3` / Rust Profile `0.3` Conformance (`verifiedmark-core/0.3`, `verifiedmark-report/0.3`, `verifiedmark-rust/0.3`, `verifiedmark-ast/0.3`):**
+  - Emit structured per-subject `evidence[]` records (`spec`, `spec_digest`, `core`, `profile`, `effective_policy`, `checked_inputs`, `eligible`) alongside `digests` (`spec/evidence.rs`, `pipeline/evidence.rs`), and validate incoming cross-profile `## Imports` receipts against `verifiedmark-report/0.3` `evidence[]` (`passed == true`, `eligible == true`, matching `spec_digest`, `core`, `profile`, `checked_inputs`, optional `artifact`, compatible `effective_policy.overflow`, and monotonic permissions subset) failing closed at `dependencies` (`manifest/evidence_check.rs`, `manifest/attestation.rs`).
+  - Enforce 1-run `#### Fuzz` endpoint counts (`#43`): reject `#### Fuzz (1 runs, ...)` at `parse` when any standard generator (`int`, `bytes`, `ascii`, `buf`) has distinct endpoints after substituting `## Constants`, and substitute `## Constants` in Stage 8 fuzz generator bounds (`spec/core03_syntax.rs`, `spec/parser/validation.rs`, `runner/fuzz_ast.rs`).
+  - Support scoped HTTP request counts in `#### Scenario:` (`#67`): `Then http <METHOD> "<url>" was called <N> times` (cumulative, counting dispatched attempts including timeouts) and `... was called <N> times in last call` (scoped to most recent invocation, unaffected by `advance_clock`), rejecting negative/non-integer counts at `parse` (`runner/scenario_then.rs`, `runner/codegen.rs`).
+  - Support modeled invocation failure assertions in `#### Scenario:` (`#68`): `Then fails with "<fault>"` / `'...'` settling modeled scenario panics so subsequent host checks and later `When` steps can continue while preserving ordinary `Result::Err` returns as typed values and preventing unresolved effects, violated preconditions, non-string panics, or inconclusive failures from satisfying `fails with` (`runner/scenario_then.rs`, `runner/codegen.rs`, `sim.rs`, `runner/sim_runtime.rs`).
+  - Support immutable `let <ident> = <expr>` bindings in `#### Simulate` (`#70`) evaluated once per seed in lexical order without re-invoking, rejecting `let result = ...`, duplicate `let`, and `- Given` after `let` at `parse` (`spec/body.rs`, `runner/simulate_ast.rs`, `runner/simulate_codegen.rs`).
+  - Support explicit multi-receiver Mermaid `sequenceDiagram` participant bindings (`#45`): parse `participant`/`actor <Alias> as <workspace/module>`, reject duplicate aliases at `parse`, resolve bound receivers against the workspace module graph at `dependencies` before export lookup, allow unbound external callers, and execute nested multi-receiver calls (`runner/sequence_bind.rs`, `runner/sequence_ast.rs`, `runner/sequence_exec.rs`).
+- **CI Conformance Pin (`.github/workflows/ci.yml`, `CONFORMANCE.md`):** Pinned CI's VerifiedMark reference corpus to `f123861bc2d4a1dc87532f2a4efddd94caabbf10` (`v0.3` draft) and added `check-shared-execution.py --probe-03`.
+
 ## [0.6.0] - 2026-12-18
 
 ### Added

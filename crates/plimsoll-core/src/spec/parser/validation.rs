@@ -1,7 +1,7 @@
 //! Document-wide invariants that apply after parsing all sections.
 
 use super::SpecParser;
-use crate::spec::{DocumentKind, body::BodyState};
+use crate::spec::{DocumentKind, body::BodyState, core03_syntax::fuzz_has_distinct_endpoints};
 
 impl SpecParser {
     pub(super) fn finalize(&mut self) {
@@ -39,6 +39,21 @@ impl SpecParser {
                 "'## Expect Failure' requires '- Stage: `<stage>`'",
                 None,
                 None,
+            );
+        }
+        let mut single_run_errs = Vec::new();
+        for f in &self.functions {
+            for fz in &f.fuzz {
+                if fz.runs == 1 && fuzz_has_distinct_endpoints(fz, &self.constants) {
+                    single_run_errs.push((f.line, f.name.clone()));
+                }
+            }
+        }
+        for (line, name) in single_run_errs {
+            self.err(
+                "a varying Fuzz range requires at least two runs",
+                Some(line),
+                Some(&name),
             );
         }
         for (msg, line, name) in BodyState::validate_functions(&self.functions) {

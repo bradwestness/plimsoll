@@ -420,6 +420,8 @@ pub fn parse_simulate_heading(heading: &str) -> Result<SpecSimulate, String> {
         seeds,
         seed_start,
         given: Vec::new(),
+        bindings: Vec::new(),
         properties: Vec::new(),
+        items: Vec::new(),
     })
 }
