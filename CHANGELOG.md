@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Site & Wiki 6-Profile Ecosystem Parity (`site/`, `docs/`):** Updated `site/index.html`, `docs/Home.md`, `docs/Spec-Format.md`, and `docs/_Sidebar.md` for `v0.5.0` (`verifiedmark-rust/0.2` on VerifiedMark `v0.2.4`), adding direct links to `cargo-plimsoll` on crates.io, GitHub Releases, canonical `profiles/rust.md`, `CONFORMANCE.md`, all 6 VerifiedMark ecosystem verifiers, and new Core 0.2 / Rust 0.2 features (`## Tests`, `## Sequence`, `## Topology`, `## Imports` receipts + `digests`, hardened FSMs, and wrapping/checked ops).
+
 ## [0.5.0] - 2026-12-18
 
 ### Added

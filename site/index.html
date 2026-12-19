@@ -27,6 +27,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "Plimsoll",
+    "version": "0.5.0",
     "url": "https://plimsoll.westness.cc/",
     "codeRepository": "https://github.com/bradwestness/plimsoll",
     "programmingLanguage": "Rust",
@@ -60,10 +61,11 @@
         <span class="brand-tag">LL-01</span>
       </a>
       <nav class="nav" aria-label="Primary navigation">
+        <a href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll</a>
         <a href="https://docs.rs/plimsoll">Docs.rs</a>
+        <a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a>
         <a href="https://github.com/bradwestness/plimsoll/wiki">Wiki</a>
-        <a href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis">mini-redis</a>
-        <a href="https://crates.io/crates/plimsoll">Crates.io</a>
+        <a href="https://github.com/bradwestness/plimsoll/releases">Releases</a>
         <a href="https://github.com/bradwestness/plimsoll">GitHub</a>
         <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle bridge watch lighting" title="Toggle Night Watch / Daylight Chartroom">
           <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
@@ -200,13 +202,13 @@
               <div class="porthole-mount">
                 <img class="hero-logo" src="assets/logo.png" onerror="this.src='assets/plimsoll.svg'" alt="Plimsoll P-Monogram Load-Line Logo" width="124" height="124" />
               </div>
-              <p class="hero-kicker">VerifiedMark (Rust Profile) &middot; Stable Rust &middot; Z3 Formal Proofs</p>
+              <p class="hero-kicker">Plimsoll v0.5.0 &middot; verifiedmark-rust/0.2 (VerifiedMark v0.2.4) &middot; Z3 Formal Proofs</p>
               <h1>Spec-driven formal verification for Rust</h1>
               <p class="epigraph">&ldquo;Keep your Cargo above the Plimsoll line.&rdquo;</p>
               <p class="subtitle">
                 Humans review concise <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>*.rs.v.md</code>) specs
-                declaring capabilities, contracts, panic-freedom, Mermaid state machines, and examples. Implementations live in plain,
-                zero-dependency <code>#![no_std]</code> Rust modules, and <strong>Plimsoll + Z3</strong> verify every rule mechanically on 100% stable Rust.
+                declaring capabilities, contracts, panic-freedom, Mermaid state machines, sequences, topologies, and executable tests.
+                Implementations live in plain, zero-dependency <code>#![no_std]</code> Rust modules, and <strong>Plimsoll + Z3</strong> verify every rule mechanically on 100% stable Rust.
               </p>
 
               <div class="install-box">
@@ -223,8 +225,9 @@
                   <span>Explore mini-redis Example</span>
                   <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
                 </a>
-                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll/wiki/Spec-Format">Rust Profile Spec</a>
-                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll">View on GitHub</a>
+                <a class="btn btn-steel" href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll on Crates.io</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust Profile (0.2)</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a>
               </div>
             </div>
 
@@ -234,16 +237,16 @@
             <!-- Lloyd's Maritime Registration Title Block -->
             <div class="title-block" aria-label="Vessel specifications">
               <div class="tb-cell">
-                <span class="tb-label">Toolchain</span>
-                <span class="tb-value">100% Stable Rust (Ed. 2024)</span>
+                <span class="tb-label">Release</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.5.0</a> &middot; Stable Rust (Ed. 2024)</span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Profile</span>
-                <span class="tb-value">verifiedmark-rust/0.2</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">verifiedmark-rust/0.2</a></span>
               </div>
               <div class="tb-cell">
-                <span class="tb-label">Core Runtime Deps</span>
-                <span class="tb-value">Zero (#![no_std])</span>
+                <span class="tb-label">Conformance</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">VerifiedMark v0.2.4</a></span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Safety Gate</span>
@@ -282,8 +285,8 @@
               <p>
                 Lowers stable Rust via <code>syn</code> to SMT-LIB2 and discharges proofs in <strong>Z3</strong>:
                 <code>i8..i128</code>, <code>u8..u128</code>, <code>Option&lt;T&gt;</code>, <code>Result&lt;T, E&gt;</code>,
-                explicit <code>.checked_*</code> / <code>.saturating_*</code> / <code>.clamp()</code> / <code>.unsigned_abs()</code>,
-                and <code>&amp;mut</code> invariants with <code>old(...)</code>.
+                explicit <code>.checked_*</code> / <code>.saturating_*</code> / <code>.wrapping_*</code> / <code>.abs_diff()</code>,
+                shift bounds, and <code>&amp;mut</code> invariants with <code>old(...)</code>.
               </p>
             </article>
 
@@ -306,44 +309,43 @@
               </div>
               <p>
                 Statically forbids <code>unsafe</code>, ambient <code>std::{fs,net,io,env,process,time}</code>,
-                interior-mutable statics, and non-deterministic default <code>HashMap</code> (<code>RandomState</code>)—even
-                if <code>#[allow(...)]</code> is added.
+                unpermitted <code>alloc</code>, interior-mutable statics, and non-deterministic <code>HashMap</code>
+                (<code>RandomState</code>)—plus closed-world <code>## Topology</code> and crate <code>## Dependencies</code> ceilings.
               </p>
             </article>
 
             <article class="card">
               <div class="card-head">
                 <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>
-                <h3>Mermaid <code>stateDiagram-v2</code> FSMs</h3>
+                <h3>Mermaid FSMs, Sequences &amp; Topology</h3>
               </div>
               <p>
-                Verify closed-world protocol state machines directly against idiomatic Rust
-                <code>fn(State, Event) -&gt; Option&lt;State&gt;</code> and <code>Result&lt;State, E&gt;</code>
-                transitions with enum-decoded counterexamples.
+                Verify closed-world <code>stateDiagram-v2</code> FSMs (including <code>&amp;mut State</code> transitions and
+                safety obligations), executable <code>## Sequence</code> diagrams, and <code>## Topology</code> flowcharts.
               </p>
             </article>
 
             <article class="card">
               <div class="card-head">
                 <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3z"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>
-                <h3>Zero-Bloat <code>cargo test</code> Tables</h3>
+                <h3>Tables, <code>## Tests</code> &amp; Scenarios</h3>
               </div>
               <p>
-                Add <code>plimsoll</code> strictly under <code>[dev-dependencies]</code>: <code>plimsoll::spec_tests!</code>
-                compiles Markdown example tables into native <code>#[test]</code> functions while <code>.gitattributes</code>
-                collapses verified spec implementations in PR diffs.
+                Execute Markdown example tables, <code>## Tests</code>, <code>#### Case</code> / <code>@file</code>,
+                seeded <code>#### Fuzz</code>, and <code>#### Simulate</code> sweeps, or compile tables into
+                <code>cargo test</code> with <code>plimsoll::spec_tests!</code> under <code>[dev-dependencies]</code>.
               </p>
             </article>
 
             <article class="card">
               <div class="card-head">
                 <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
-                <h3>Proof Cache &amp; MCP Oracle</h3>
+                <h3>Receipts, Proof Cache &amp; MCP Oracle</h3>
               </div>
               <p>
                 SHA-256 content-addressed proofs persist in <code>.plimsoll-cache/</code>,
-                <code>cargo plimsoll verify --json</code> emits canonical <code>verifiedmark-report/0.2</code>,
-                and <code>cargo plimsoll mcp</code> exposes a live agent verification oracle.
+                <code>cargo plimsoll verify --json</code> emits <code>verifiedmark-report/0.2</code> with <code>digests</code>
+                and cross-profile <code>## Imports</code> receipts (<code>--attestations</code>), plus <code>cargo plimsoll mcp</code>.
               </p>
             </article>
           </div>
@@ -459,10 +461,16 @@ cargo plimsoll verify ./crates --json</code></pre>
 
           <aside class="callout-note">
             <p>
-              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>verifiedmark-rust/0.2</code>):</strong>
-              Plimsoll shares its open specification standard with
-              <a href="https://floorplan.westness.cc/"><strong>Floorplan</strong></a> (.NET / C#) and
-              <a href="https://terrane.westness.cc/"><strong>Terrane</strong></a> (WebAssembly).
+              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> <code>v0.2.4</code>
+              (<a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md"><code>verifiedmark-rust/0.2</code></a> &middot;
+              <a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md"><code>CONFORMANCE.md</code></a>):</strong>
+              Plimsoll shares its open specification standard across all 6 canonical ecosystem verifiers:
+              <a href="https://terrane.westness.cc/"><strong>Terrane</strong></a> (Wasm),
+              <a href="https://floorplan.westness.cc/"><strong>Floorplan</strong></a> (.NET),
+              <a href="https://plimsoll.westness.cc/"><strong>Plimsoll</strong></a> (Rust),
+              <a href="https://antivenin.westness.cc/"><strong>Antivenin</strong></a> (Python),
+              <a href="https://storeypole.westness.cc/"><strong>Storeypole</strong></a> (Go), and
+              <a href="https://portafilter.westness.cc/"><strong>Portafilter</strong></a> (JS/TS).
             </p>
           </aside>
         </div>
@@ -472,13 +480,28 @@ cargo plimsoll verify ./crates --json</code></pre>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
+      <span>Plimsoll v0.5.0 &middot; MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
       <span>
+        <a href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll</a> &middot;
+        <a href="https://crates.io/crates/plimsoll">plimsoll</a> &middot;
         <a href="https://docs.rs/plimsoll">Docs.rs</a> &middot;
+        <a href="https://github.com/bradwestness/plimsoll/releases">Releases</a> &middot;
+        <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust Profile</a> &middot;
+        <a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a> &middot;
         <a href="https://github.com/bradwestness/plimsoll/wiki">Wiki</a> &middot;
-        <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> &middot;
         <a href="https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md">Changelog</a> &middot;
         <a href="https://github.com/bradwestness/plimsoll">GitHub</a>
+      </span>
+    </div>
+    <div class="container footer-ecosystem">
+      <span>VerifiedMark Ecosystem (<a href="https://verifiedmark.westness.cc/">verifiedmark.westness.cc</a>)</span>
+      <span>
+        <a href="https://terrane.westness.cc/">Terrane</a> (Wasm) &middot;
+        <a href="https://floorplan.westness.cc/">Floorplan</a> (.NET) &middot;
+        <a href="https://plimsoll.westness.cc/">Plimsoll</a> (Rust) &middot;
+        <a href="https://antivenin.westness.cc/">Antivenin</a> (Python) &middot;
+        <a href="https://storeypole.westness.cc/">Storeypole</a> (Go) &middot;
+        <a href="https://portafilter.westness.cc/">Portafilter</a> (JS/TS)
       </span>
     </div>
   </footer>
