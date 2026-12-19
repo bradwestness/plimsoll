@@ -5,7 +5,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
 use crate::PlimsollError;
-use crate::manifest::compose::compose_permissions;
+use crate::manifest::attestation::verify_foreign_receipt;
+pub(crate) use crate::manifest::ceiling::{CeilingContext, check_within_ceiling};
 use crate::manifest::{compose_with_ancestors, find_crate_root, find_workspace_root};
 use crate::pipeline::VerifyOptions;
 use crate::smt::registry::VerifiedRegistry;
@@ -14,15 +15,6 @@ use crate::spec::{
     Diagnostic, DocumentKind, PermissionMode, SpecDocument, SpecImport, SpecPermissions,
     parse_document,
 };
-
-/// Diagnostic metadata for [`check_within_ceiling`].
-pub(crate) struct CeilingContext<'a> {
-    pub stage: &'a str,
-    pub subject: &'a str,
-    pub display: &'a str,
-    pub target: Option<&'a str>,
-    pub line: usize,
-}
 
 /// Validates all `## Imports` entries declared in `owner_spec` at `stage = "dependencies"`.
 pub fn verify_imports(
@@ -63,7 +55,8 @@ pub(crate) fn verify_imports_with_ceiling(
     let mut diags = Vec::new();
     verify_imports_recursive(
         owner_spec_path,
-        owner_spec,
+        &owner_spec.imports,
+        owner_spec.document_kind,
         ceiling,
         display,
         &ws_canon,
@@ -78,7 +71,8 @@ pub(crate) fn verify_imports_with_ceiling(
 #[allow(clippy::too_many_arguments)]
 fn verify_imports_recursive(
     owner_spec_path: &Path,
-    owner_spec: &SpecDocument,
+    imports: &[SpecImport],
+    owner_kind: DocumentKind,
     ceiling: &SpecPermissions,
     display: &str,
     ws_canon: &Path,
@@ -88,9 +82,9 @@ fn verify_imports_recursive(
     diags: &mut Vec<Diagnostic>,
 ) -> Result<(), PlimsollError> {
     let owner_dir = owner_spec_path.parent().unwrap_or_else(|| Path::new("."));
-    for imp in &owner_spec.imports {
+    for imp in imports {
         check_single_import(
-            owner_dir, ceiling, imp, display, ws_canon, opts, registry, active, diags,
+            owner_dir, owner_kind, ceiling, imp, display, ws_canon, opts, registry, active, diags,
         )?;
     }
     Ok(())
@@ -99,6 +93,7 @@ fn verify_imports_recursive(
 #[allow(clippy::too_many_arguments)]
 fn check_single_import(
     owner_dir: &Path,
+    owner_kind: DocumentKind,
     ceiling: &SpecPermissions,
     imp: &SpecImport,
     display: &str,
@@ -114,42 +109,32 @@ fn check_single_import(
         return Ok(());
     };
     let target_display = target_canon.display().to_string();
-    let text = std::fs::read_to_string(&target_canon)?;
-    let parsed = parse_document(&text, Some(&target_display));
-    let Some(raw_target) = parsed.spec else {
-        let msg = parsed
-            .diagnostics
-            .first()
-            .map_or_else(|| "parse failed".to_string(), |d| d.message.clone());
-        diags.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "imported specification '{}' failed to parse: {msg}",
-                    imp.path
-                ),
-            )
-            .with_spec(display)
-            .with_line(imp.line),
+    if !imp.path.ends_with(".rs.v.md") {
+        return check_foreign_import(
+            &target_canon,
+            &target_display,
+            owner_kind,
+            ceiling,
+            imp,
+            display,
+            ws_canon,
+            opts,
+            registry,
+            active,
+            diags,
         );
+    }
+    let Some(target_spec) = load_rust_import_spec(
+        &target_canon,
+        &target_display,
+        owner_kind,
+        imp,
+        display,
+        diags,
+    )?
+    else {
         return Ok(());
     };
-    let (target_spec, comp_diags) =
-        compose_with_ancestors(&target_canon, &raw_target, &target_display)?;
-    if let Some(first) = comp_diags.first() {
-        diags.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "imported specification '{}' failed manifest composition: {}",
-                    imp.path, first.message
-                ),
-            )
-            .with_spec(display)
-            .with_line(imp.line),
-        );
-        return Ok(());
-    }
 
     let prev_diags = diags.len();
     let effective_ceiling =
@@ -161,7 +146,8 @@ fn check_single_import(
     active.insert(target_canon.clone());
     verify_imports_recursive(
         &target_canon,
-        &target_spec,
+        &target_spec.imports,
+        target_spec.document_kind,
         &effective_ceiling,
         &target_display,
         ws_canon,
@@ -198,6 +184,115 @@ fn check_single_import(
             );
         }
     }
+    Ok(())
+}
+
+fn load_rust_import_spec(
+    target_canon: &Path,
+    target_display: &str,
+    owner_kind: DocumentKind,
+    imp: &SpecImport,
+    display: &str,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<Option<SpecDocument>, PlimsollError> {
+    let text = std::fs::read_to_string(target_canon)?;
+    let parsed = parse_document(&text, Some(target_display));
+    let Some(raw_target) = parsed.spec else {
+        let msg = parsed
+            .diagnostics
+            .first()
+            .map_or_else(|| "parse failed".to_string(), |d| d.message.clone());
+        diags.push(
+            Diagnostic::error(
+                "dependencies",
+                format!(
+                    "imported specification '{}' failed to parse: {msg}",
+                    imp.path
+                ),
+            )
+            .with_spec(display)
+            .with_line(imp.line),
+        );
+        return Ok(None);
+    };
+    let (target_spec, comp_diags) =
+        compose_with_ancestors(target_canon, &raw_target, target_display)?;
+    if let Some(first) = comp_diags.first() {
+        diags.push(
+            Diagnostic::error(
+                "dependencies",
+                format!(
+                    "imported specification '{}' failed manifest composition: {}",
+                    imp.path, first.message
+                ),
+            )
+            .with_spec(display)
+            .with_line(imp.line),
+        );
+        return Ok(None);
+    }
+    if target_spec.document_kind == DocumentKind::Tests && owner_kind != DocumentKind::Tests {
+        diags.push(
+            Diagnostic::error(
+                "dependencies",
+                format!(
+                    "cannot import '## Tests' specification '{}' into a production specification (excluded from production exports)",
+                    imp.path
+                ),
+            )
+            .with_spec(display)
+            .with_line(imp.line),
+        );
+        return Ok(None);
+    }
+    Ok(Some(target_spec))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn check_foreign_import(
+    target_canon: &Path,
+    target_display: &str,
+    owner_kind: DocumentKind,
+    ceiling: &SpecPermissions,
+    imp: &SpecImport,
+    display: &str,
+    ws_canon: &Path,
+    opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
+    active: &mut BTreeSet<PathBuf>,
+    diags: &mut Vec<Diagnostic>,
+) -> Result<(), PlimsollError> {
+    let Some(meta) = verify_foreign_receipt(
+        target_canon,
+        imp,
+        display,
+        ws_canon,
+        opts.attestations_path.as_deref(),
+        diags,
+    )?
+    else {
+        return Ok(());
+    };
+    let prev_diags = diags.len();
+    let effective_ceiling =
+        check_import_capabilities(ceiling, &meta.permissions, imp, display, diags);
+    if diags.len() > prev_diags {
+        return Ok(());
+    }
+    active.insert(target_canon.to_path_buf());
+    verify_imports_recursive(
+        target_canon,
+        &meta.imports,
+        owner_kind,
+        &effective_ceiling,
+        target_display,
+        ws_canon,
+        opts,
+        registry,
+        active,
+        diags,
+    )?;
+    active.remove(target_canon);
     Ok(())
 }
 
@@ -257,20 +352,6 @@ fn resolve_import_target_path(
         );
         return Ok(None);
     }
-    if !imp.path.ends_with(".rs.v.md") {
-        diags.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "cross-profile import '{}' cannot be verified by Plimsoll without a matching-hash verification receipt for its profile (fail-closed)",
-                    imp.path
-                ),
-            )
-            .with_spec(display)
-            .with_line(imp.line),
-        );
-        return Ok(None);
-    }
     Ok(Some(target_canon))
 }
 
@@ -310,103 +391,6 @@ fn check_import_capabilities(
         &ctx,
         diags,
     )
-}
-
-fn push_ceiling_err(ctx: &CeilingContext<'_>, msg: String, diags: &mut Vec<Diagnostic>) {
-    let mut diag = Diagnostic::error(ctx.stage, msg)
-        .with_spec(ctx.display)
-        .with_line(ctx.line);
-    if let Some(target) = ctx.target {
-        diag = diag.with_target(target);
-    }
-    diags.push(diag);
-}
-
-/// Checks that `candidate` stays within `ceiling`, rejecting `unsafe` widening, `Unspecified`
-/// under a constrained ceiling, `Deny` under `Only`/`Allow`, and weaker `Deny` sets.
-pub(crate) fn check_within_ceiling(
-    ceiling: &SpecPermissions,
-    ceiling_src: &str,
-    candidate: &SpecPermissions,
-    candidate_src: &str,
-    ctx: &CeilingContext<'_>,
-    diags: &mut Vec<Diagnostic>,
-) -> SpecPermissions {
-    if candidate.allows("unsafe") && !ceiling.allows("unsafe") {
-        push_ceiling_err(
-            ctx,
-            format!(
-                "{} '{candidate_src}' grants 'unsafe' which is not permitted by '{ceiling_src}'",
-                ctx.subject
-            ),
-            diags,
-        );
-        return ceiling.clone();
-    }
-    if ceiling.mode != PermissionMode::Unspecified && candidate.mode == PermissionMode::Unspecified
-    {
-        push_ceiling_err(
-            ctx,
-            format!(
-                "{} '{candidate_src}' has unspecified '## Permissions' (must declare permissions within '{ceiling_src}' ceiling)",
-                ctx.subject
-            ),
-            diags,
-        );
-        return ceiling.clone();
-    }
-    if matches!(ceiling.mode, PermissionMode::Only | PermissionMode::Allow)
-        && candidate.mode == PermissionMode::Deny
-    {
-        push_ceiling_err(
-            ctx,
-            format!(
-                "{} '{candidate_src}' uses '- Deny:' permissions which cannot be confined within '{ceiling_src}' allowlist ceiling",
-                ctx.subject
-            ),
-            diags,
-        );
-        return ceiling.clone();
-    }
-    if ceiling.mode == PermissionMode::Deny && candidate.mode == PermissionMode::Deny {
-        for cap in &ceiling.denied {
-            if candidate.allows(cap) {
-                push_ceiling_err(
-                    ctx,
-                    format!(
-                        "{} '{candidate_src}' does not deny capability '{cap}' denied by '{ceiling_src}'",
-                        ctx.subject
-                    ),
-                    diags,
-                );
-            }
-        }
-        return compose_permissions(
-            ceiling,
-            ceiling_src,
-            candidate,
-            candidate_src,
-            &mut Vec::new(),
-        );
-    }
-    let mut perm_diags = Vec::new();
-    let merged = compose_permissions(
-        ceiling,
-        ceiling_src,
-        candidate,
-        candidate_src,
-        &mut perm_diags,
-    );
-    for mut d in perm_diags {
-        d.stage = ctx.stage.to_string();
-        d.spec = Some(ctx.display.to_string());
-        d.line = Some(ctx.line);
-        if let Some(target) = ctx.target {
-            d.target = Some(target.to_string());
-        }
-        diags.push(d);
-    }
-    merged
 }
 
 fn resolve_workspace_root(spec_path: &Path) -> PathBuf {

@@ -14,7 +14,7 @@ use tempfile::TempDir;
 
 use crate::limits::clamp_timeout_secs;
 use crate::runner::crate_context;
-use crate::runner::deps::{CompiledDep, compile_local_path_deps};
+use crate::runner::deps::{CompiledDep, compile_enclosing_lib, compile_local_path_deps};
 use crate::runner::scope_audit;
 use crate::runner::sim_runtime::EMBEDDED_PLIMSOLL_SIM_LIB;
 use crate::spec::SpecDocument;
@@ -52,6 +52,22 @@ pub fn compile_and_run_harness(
     )
 }
 
+/// An additional standalone Rust module compiled as an extern crate for multi-module sequences.
+#[derive(Debug, Clone)]
+pub(super) struct ExtraRustModule {
+    pub(super) alias: String,
+    pub(super) rs_src: String,
+    pub(super) has_no_std_attr: bool,
+}
+
+/// Optional compilation overrides for specialized runners (`## Tests` and `## Sequence`).
+#[derive(Debug, Clone, Default)]
+pub(super) struct CompiledTargetExtra {
+    pub(super) force_standalone: bool,
+    pub(super) include_enclosing_lib: bool,
+    pub(super) extra_deps: Vec<ExtraRustModule>,
+}
+
 pub(super) fn run_harness(
     rs_src: &str,
     impl_path: Option<&Path>,
@@ -61,6 +77,29 @@ pub(super) fn run_harness(
     timeout_secs: u32,
     spec: Option<&SpecDocument>,
 ) -> Result<RunOutput, String> {
+    run_harness_with_extra(
+        rs_src,
+        impl_path,
+        has_no_std_attr,
+        harness_src,
+        cache_dir,
+        timeout_secs,
+        spec,
+        &CompiledTargetExtra::default(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_harness_with_extra(
+    rs_src: &str,
+    impl_path: Option<&Path>,
+    has_no_std_attr: bool,
+    harness_src: &str,
+    cache_dir: Option<&Path>,
+    timeout_secs: u32,
+    spec: Option<&SpecDocument>,
+    extra: &CompiledTargetExtra,
+) -> Result<RunOutput, String> {
     let rustc = rustc_binary();
     let rustc_ver = query_rustc_version(&rustc)?;
     let work = TempDir::new().map_err(|e| format!("failed to create runner temp dir: {e}"))?;
@@ -69,7 +108,9 @@ pub(super) fn run_harness(
         .transpose()
         .map_err(|e| e.to_string())?;
     let cache_dir = cache_dir.as_deref();
-    let context = if let (Some(path), Some(spec)) = (impl_path, spec) {
+    let context = if !extra.force_standalone
+        && let (Some(path), Some(spec)) = (impl_path, spec)
+    {
         let context = crate_context::resolve(path, rs_src)?;
         if let Some(context) = &context {
             scope_audit::audit(&context.sources, spec)?;
@@ -82,6 +123,29 @@ pub(super) fn run_harness(
     let plimsoll_rlib = ensure_sim_rlib(&rustc, &rustc_ver, cache_dir, work.path())?;
     let mut local_deps =
         compile_local_path_deps(&rustc, &rustc_ver, impl_path, cache_dir, work.path())?;
+    if extra.include_enclosing_lib
+        && context.is_none()
+        && let Some(enc) =
+            compile_enclosing_lib(&rustc, &rustc_ver, impl_path, cache_dir, work.path())?
+        && !local_deps.iter().any(|d| d.alias == enc.alias)
+    {
+        local_deps.push(enc);
+    }
+    for extra_mod in &extra.extra_deps {
+        let rlib_path = compile_named_rlib(
+            &rustc,
+            &extra_mod.alias,
+            &extra_mod.rs_src,
+            extra_mod.has_no_std_attr,
+            &plimsoll_rlib,
+            &local_deps,
+            work.path(),
+        )?;
+        local_deps.push(CompiledDep {
+            alias: extra_mod.alias.clone(),
+            rlib_path,
+        });
+    }
     let mut harness_src = harness_src.to_owned();
     let target_rlib = if let (Some(context), Some(path)) = (context, impl_path) {
         check_target_source(path, rs_src)?;
@@ -102,8 +166,9 @@ pub(super) fn run_harness(
         }
         rlib
     } else {
-        compile_target_rlib(
+        compile_named_rlib(
             &rustc,
+            "plimsoll_target",
             rs_src,
             has_no_std_attr,
             &plimsoll_rlib,
@@ -219,39 +284,36 @@ fn ensure_sim_rlib(
     Ok(final_rlib)
 }
 
-fn compile_target_rlib(
+fn compile_named_rlib(
     rustc: &OsString,
+    crate_name: &str,
     rs_src: &str,
     has_no_std_attr: bool,
     plimsoll_rlib: &Path,
     local_deps: &[CompiledDep],
     work_dir: &Path,
 ) -> Result<PathBuf, String> {
-    let impl_file = work_dir.join("target_impl.rs");
+    let impl_file = work_dir.join(format!("{crate_name}_impl.rs"));
     std::fs::write(&impl_file, rs_src)
         .map_err(|e| format!("failed to write target impl file: {e}"))?;
 
     let root_file = if has_no_std_attr {
         impl_file
     } else {
-        let wrapper = work_dir.join("target_root.rs");
-        let wrapper_src = "\
-#![allow(warnings)]
-extern crate alloc;
-#[path = \"target_impl.rs\"]
-mod __inner;
-pub use __inner::*;
-";
+        let wrapper = work_dir.join(format!("{crate_name}_root.rs"));
+        let wrapper_src = format!(
+            "#![allow(warnings)]\nextern crate alloc;\n#[path = \"{crate_name}_impl.rs\"]\nmod __inner;\npub use __inner::*;\n"
+        );
         std::fs::write(&wrapper, wrapper_src)
             .map_err(|e| format!("failed to write target wrapper file: {e}"))?;
         wrapper
     };
 
-    let target_rlib = work_dir.join("libplimsoll_target.rlib");
+    let target_rlib = work_dir.join(format!("lib{crate_name}.rlib"));
     let mut cmd = Command::new(rustc);
     cmd.arg("--edition=2024")
         .arg("--crate-type=rlib")
-        .arg("--crate-name=plimsoll_target");
+        .arg(format!("--crate-name={crate_name}"));
     attach_extern(&mut cmd, "plimsoll", plimsoll_rlib);
     attach_local_deps(&mut cmd, local_deps);
 
@@ -260,11 +322,11 @@ pub use __inner::*;
         .arg("-o")
         .arg(&target_rlib)
         .output()
-        .map_err(|e| format!("failed to invoke rustc for target module: {e}"))?;
+        .map_err(|e| format!("failed to invoke rustc for target module '{crate_name}': {e}"))?;
 
     if !out.status.success() {
         return Err(format!(
-            "failed to compile target module for scenario/fuzz execution:\n{}",
+            "failed to compile target module '{crate_name}' for execution:\n{}",
             truncate_stderr(&out.stderr)
         ));
     }

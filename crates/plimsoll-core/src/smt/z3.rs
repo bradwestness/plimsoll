@@ -206,7 +206,7 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
             let witness = parse_z3_model(&stdout);
             Ok(Z3Verdict::Refuted { witness })
         }
-        "unknown" | "timeout" => Ok(Z3Verdict::Unknown(format!(
+        "unknown" | "timeout" | "canceled" => Ok(Z3Verdict::Unknown(format!(
             "Z3 returned '{first_line}'{}",
             if stderr.trim().is_empty() {
                 String::new()
@@ -214,10 +214,28 @@ pub fn run_smt(script: &str, cfg: &Z3Config) -> Result<Z3Verdict, PlimsollError>
                 format!(": {}", stderr.trim())
             }
         ))),
+        _ if is_z3_inconclusive_output(&stdout, &stderr) => Ok(Z3Verdict::Unknown(format!(
+            "Z3 inconclusive (resource/timeout): {}",
+            if stderr.trim().is_empty() {
+                stdout.trim()
+            } else {
+                stderr.trim()
+            }
+        ))),
         _ => Err(PlimsollError::Z3(format!(
             "unexpected Z3 output: stdout={stdout:?} stderr={stderr:?}"
         ))),
     }
+}
+
+fn is_z3_inconclusive_output(stdout: &str, stderr: &str) -> bool {
+    let combined = format!("{stdout}\n{stderr}").to_ascii_lowercase();
+    combined.contains("timeout")
+        || combined.contains("canceled")
+        || combined.contains("out of memory")
+        || combined.contains("max. memory")
+        || combined.contains("rlimit")
+        || combined.contains("resource limit")
 }
 
 /// Discharges a slice of SMT-LIB2 proof obligations against Z3 under `decls` and `assumptions`.
@@ -280,6 +298,7 @@ pub(crate) fn discharge_obligations(
                         "proof",
                         format!("Z3 inconclusive for '{}' ({label}): {reason}", spec_fn.name),
                     )
+                    .with_code(crate::spec::report::INCONCLUSIVE_CODE)
                     .with_spec(spec_path)
                     .with_target(&spec_fn.name)
                     .with_line(spec_fn.line),

@@ -58,3 +58,96 @@ fn verify_json_fails_closed_with_report_when_plimsoll_z3_is_missing() {
     assert_eq!(parsed["passed"], serde_json::json!(false));
     assert_eq!(parsed["stage"], serde_json::json!("tool"));
 }
+
+#[test]
+fn verify_cli_accepts_attestations_flag_and_emits_digests() {
+    let dir = std::env::temp_dir().join(format!("plimsoll-cli-att-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+
+    let foreign = dir.join("foreign.cs.v.md");
+    std::fs::write(
+        &foreign,
+        "# foreign/calc\n\n## Permissions\n- Only: `pure`\n",
+    )
+    .unwrap();
+    let consumer = dir.join("consumer.rs.v.md");
+    std::fs::write(
+        &consumer,
+        "# app/consumer\n\n## Permissions\n- Only: `pure`\n\n## Imports\n- `calc` from `foreign.cs.v.md` (allow: `pure`)\n\n## Behavior\n### `id(x: i32) -> i32`\n- Returns `result == x`\n",
+    )
+    .unwrap();
+    std::fs::write(dir.join("consumer.rs"), "pub fn id(x: i32) -> i32 { x }\n").unwrap();
+
+    // First run without --attestations -> fails closed at `dependencies`.
+    let fail_out = Command::new(cargo_plimsoll_bin())
+        .args(["plimsoll", "verify", "--json", "--no-cache"])
+        .arg(&consumer)
+        .output()
+        .expect("run cargo-plimsoll");
+    assert!(!fail_out.status.success());
+    let fail_json: serde_json::Value =
+        serde_json::from_slice(&fail_out.stdout).expect("valid JSON");
+    assert_eq!(fail_json["stage"], serde_json::json!("dependencies"));
+
+    // Compute exact sha256 via verifiedmark's receipt contract using a blake3 empty-free check or
+    // run `cargo plimsoll verify --json` on a sibling spec; here use known sha256 of foreign bytes.
+    // Known sha256 of "# foreign/calc\n\n## Permissions\n- Only: `pure`\n" computed via helper:
+    let receipts_file = dir.join("receipts.json");
+    let foreign_bytes = std::fs::read(&foreign).unwrap();
+    let foreign_digest = sha256_hex_for_test(&foreign_bytes);
+    let receipts = serde_json::json!([{
+        "spec": "foreign.cs.v.md",
+        "report": {
+            "schema_version": "verifiedmark-report/0.2",
+            "profile": "verifiedmark-dotnet/0.2",
+            "passed": true,
+            "stage": "ok",
+            "diagnostics": [],
+            "digests": { "foreign.cs.v.md": format!("sha256:{foreign_digest}") }
+        }
+    }]);
+    std::fs::write(&receipts_file, serde_json::to_string(&receipts).unwrap()).unwrap();
+
+    let ok_out = Command::new(cargo_plimsoll_bin())
+        .args([
+            "plimsoll",
+            "verify",
+            "--json",
+            "--no-cache",
+            "--attestations",
+        ])
+        .arg(&receipts_file)
+        .arg(&consumer)
+        .output()
+        .expect("run cargo-plimsoll");
+    let ok_json: serde_json::Value = serde_json::from_slice(&ok_out.stdout).expect("valid JSON");
+    assert!(ok_out.status.success(), "expected pass: {ok_json}");
+    assert_eq!(ok_json["passed"], serde_json::json!(true));
+    assert!(ok_json["digests"].is_object());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn sha256_hex_for_test(bytes: &[u8]) -> String {
+    // Use Plimsoll's own report digest emission by running check on a temp copy or standard command.
+    let tmp = std::env::temp_dir().join(format!("plimsoll-hash-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp).unwrap();
+    let spec = tmp.join("h.rs.v.md");
+    std::fs::write(&spec, bytes).unwrap();
+    let out = Command::new(cargo_plimsoll_bin())
+        .args(["plimsoll", "check", "--json"])
+        .arg(&spec)
+        .output()
+        .expect("run cargo-plimsoll check");
+    let parsed: serde_json::Value = serde_json::from_slice(&out.stdout).expect("valid JSON");
+    let _ = std::fs::remove_dir_all(&tmp);
+    parsed["digests"]
+        .as_object()
+        .and_then(|m| m.values().next())
+        .and_then(serde_json::Value::as_str)
+        .and_then(|s| s.strip_prefix("sha256:"))
+        .expect("check --json emits sha256 digest")
+        .to_string()
+}

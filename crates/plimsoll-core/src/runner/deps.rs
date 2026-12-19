@@ -65,6 +65,51 @@ pub fn compile_local_path_deps(
     Ok(out)
 }
 
+/// Compiles the enclosing crate's own library target (if any) so standalone `## Tests` specs
+/// inside a Cargo crate can import the crate by its crate name.
+pub(super) fn compile_enclosing_lib(
+    rustc: &OsString,
+    rustc_ver: &str,
+    impl_path: Option<&Path>,
+    cache_dir: Option<&Path>,
+    work_dir: &Path,
+) -> Result<Option<CompiledDep>, String> {
+    let Some(path) = impl_path else {
+        return Ok(None);
+    };
+    let Some(crate_root) = find_crate_root(path) else {
+        return Ok(None);
+    };
+    let Some(package) = cargo_context::read(&crate_root)? else {
+        return Ok(None);
+    };
+    let Some(lib) = package.targets.iter().find(|target| target.is_library()) else {
+        return Ok(None);
+    };
+    if let (Ok(impl_canon), Ok(lib_canon)) = (
+        std::fs::canonicalize(path),
+        std::fs::canonicalize(&lib.src_path),
+    ) && impl_canon == lib_canon
+    {
+        return Ok(None);
+    }
+    let mut state = DepBuildState {
+        rustc,
+        rustc_ver,
+        cache_dir,
+        work_dir,
+        visiting: BTreeSet::new(),
+        built: BTreeMap::new(),
+    };
+    let Some(rlib_path) = state.build_dep_crate(&crate_root)? else {
+        return Ok(None);
+    };
+    Ok(Some(CompiledDep {
+        alias: lib.crate_name(),
+        rlib_path,
+    }))
+}
+
 struct DepBuildState<'a> {
     rustc: &'a OsString,
     rustc_ver: &'a str,

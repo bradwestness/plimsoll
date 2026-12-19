@@ -15,9 +15,13 @@ pub mod prelude;
 pub mod scenario_ast;
 pub mod scenario_call;
 mod scope_audit;
+pub mod sequence_ast;
+pub mod sequence_exec;
+mod sequence_qualify;
 pub mod sim_runtime;
 pub mod simulate_ast;
 pub mod simulate_codegen;
+pub mod tests_exec;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -160,7 +164,7 @@ pub fn run_scenarios_and_fuzz(
         Err(msg) => {
             outcome
                 .diagnostics
-                .push(Diagnostic::error("scenario", msg).with_spec(spec_display));
+                .push(harness_error_diag("scenario", msg, spec_display));
             return outcome;
         }
     };
@@ -353,7 +357,7 @@ pub fn run_simulate(
         Err(msg) => {
             outcome
                 .diagnostics
-                .push(Diagnostic::error("simulate", msg).with_spec(spec_display));
+                .push(harness_error_diag("simulate", msg, spec_display));
             return outcome;
         }
     };
@@ -363,6 +367,20 @@ pub fn run_simulate(
     outcome.simulate_seeds_passed = stage8_proxy.fuzz_runs_passed;
     outcome.diagnostics = stage8_proxy.diagnostics;
     outcome
+}
+
+pub(crate) fn harness_error_diag(stage: &str, msg: String, spec_display: &str) -> Diagnostic {
+    let low = msg.to_ascii_lowercase();
+    let is_inconclusive = low.contains("timed out")
+        || low.contains("timeout")
+        || low.contains("resource exhaustion")
+        || low.contains("out of memory");
+    let diag = Diagnostic::error(stage, msg).with_spec(spec_display);
+    if is_inconclusive {
+        diag.with_code(crate::spec::report::INCONCLUSIVE_CODE)
+    } else {
+        diag
+    }
 }
 
 fn file_has_no_std_attr(file: &syn::File) -> bool {

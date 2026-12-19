@@ -1,19 +1,27 @@
 //! Multi-stage VerifiedMark verification pipeline (`SPEC.md` §12, 11 canonical stages).
 
+mod discovery;
 pub(crate) mod stages;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
-use walkdir::WalkDir;
+
+use discovery::discover_specs_checked;
+pub use discovery::{companion_impl_path, discover_specs};
 
 use crate::analyzer::{check_capabilities, check_exports, collect_module};
 use crate::manifest::bindings::{verify_bindings, verify_implements};
 use crate::manifest::deps_audit::find_dependencies_section;
+use crate::manifest::digests::{relative_digest_key, sha256_prefixed};
 use crate::manifest::imports::verify_imports;
+use crate::manifest::topology::verify_topology;
 use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
-use crate::pipeline::stages::{finalize_expect_failure, run_exec_stages, run_proof_stage};
+use crate::pipeline::stages::{
+    finalize_expect_failure, finalize_expect_failure_with, run_exec_stages, run_proof_stage,
+    verify_tests_spec,
+};
 use crate::smt::Z3Config;
 use crate::smt::registry::{VerifiedModuleEntry, VerifiedRegistry};
 use crate::smt::verify::parse_int_constant;
@@ -38,97 +46,15 @@ pub struct VerifyOptions {
     pub seed_override: Option<u64>,
     /// Optional subset of function names for targeted SMT proving (`verifiedmark_prove_fn`).
     pub function_filter: Option<BTreeSet<String>>,
+    /// Optional path to a JSON attestations file for cross-profile `## Imports` receipts.
+    pub attestations_path: Option<PathBuf>,
 }
 
 #[derive(Default)]
 pub(crate) struct RunCounters {
     pub(crate) summary: VerifySummary,
     pub(crate) scenarios_passed: usize,
-}
-
-/// Discovers all `*.rs.v.md` specifications under `paths` in deterministic sorted order.
-pub fn discover_specs(paths: &[PathBuf]) -> Vec<PathBuf> {
-    discover_specs_checked(paths).0
-}
-
-fn discover_specs_checked(paths: &[PathBuf]) -> (Vec<PathBuf>, Vec<Diagnostic>) {
-    let mut found = Vec::new();
-    let mut diagnostics = Vec::new();
-    for root in paths {
-        let meta = match std::fs::metadata(root) {
-            Ok(m) => m,
-            Err(err) => {
-                diagnostics.push(Diagnostic::error(
-                    "tool",
-                    format!("path '{}' could not be accessed: {err}", root.display()),
-                ));
-                continue;
-            }
-        };
-        if meta.is_file() {
-            if is_rust_spec(root) {
-                found.push(root.clone());
-            } else {
-                diagnostics.push(Diagnostic::error(
-                    "tool",
-                    format!(
-                        "path '{}' is not a '*.rs.v.md' specification file",
-                        root.display()
-                    ),
-                ));
-            }
-            continue;
-        }
-        if !meta.is_dir() {
-            diagnostics.push(Diagnostic::error(
-                "tool",
-                format!(
-                    "path '{}' is neither a file nor a directory",
-                    root.display()
-                ),
-            ));
-            continue;
-        }
-        for entry in WalkDir::new(root).into_iter().filter_entry(|e| {
-            e.depth() == 0 || !is_ignored_dir(e.file_name().to_str().unwrap_or(""))
-        }) {
-            match entry {
-                Ok(e) if e.file_type().is_file() && is_rust_spec(e.path()) => {
-                    found.push(e.into_path());
-                }
-                Ok(_) => {}
-                Err(err) => {
-                    diagnostics.push(Diagnostic::error(
-                        "tool",
-                        format!(
-                            "failed to traverse '{}': {err}",
-                            err.path().unwrap_or(root).display()
-                        ),
-                    ));
-                }
-            }
-        }
-    }
-    found.sort();
-    found.dedup();
-    (found, diagnostics)
-}
-
-fn is_rust_spec(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|s| s.ends_with(".rs.v.md"))
-}
-
-fn is_ignored_dir(name: &str) -> bool {
-    matches!(name, "target" | ".git" | ".plimsoll-cache" | "node_modules")
-}
-
-/// Resolves the companion `<name>.rs` implementation path for a `<name>.rs.v.md` spec.
-pub fn companion_impl_path(spec_path: &Path) -> Option<PathBuf> {
-    let file_name = spec_path.file_name()?.to_str()?;
-    let stem = file_name.strip_suffix(".rs.v.md")?;
-    Some(spec_path.with_file_name(format!("{stem}.rs")))
+    pub(crate) digests: BTreeMap<String, String>,
 }
 
 /// Verifies all `*.rs.v.md` specs under `paths` and returns a canonical `verifiedmark-report/0.2`.
@@ -184,7 +110,7 @@ pub fn verify_paths(
         summary: counters.summary,
         diagnostics,
         reports: None,
-        digests: None,
+        digests: (!counters.digests.is_empty()).then_some(counters.digests),
         extensions,
     })
 }
@@ -198,12 +124,25 @@ fn verify_single_spec(
 ) -> Result<(), PlimsollError> {
     counters.summary.specs_checked += 1;
     let display = spec_path.display().to_string();
-    let text = std::fs::read_to_string(spec_path)?;
+    let raw_bytes = std::fs::read(spec_path)?;
+    let text = String::from_utf8(raw_bytes.clone()).map_err(|e| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("spec '{display}' is not valid UTF-8: {e}"),
+        )
+    })?;
+    let prev_out_len = out_diags.len();
 
     // Stage 1: parse + ancestor manifest monotonic composition
     let parsed = parse_document(&text, Some(&display));
     let Some(raw_spec) = parsed.spec else {
-        out_diags.extend(parsed.diagnostics);
+        finalize_expect_failure_with(
+            parsed.expect_failure.as_ref(),
+            &display,
+            parsed.diagnostics,
+            out_diags,
+        );
+        record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
         return Ok(());
     };
     let (mut spec, mut spec_diags) = compose_with_ancestors(spec_path, &raw_spec, &display)?;
@@ -213,74 +152,12 @@ fn verify_single_spec(
     }
     if !spec_diags.is_empty() {
         finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+        record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
         return Ok(());
     }
 
-    // Stage 2: federated `## Imports` verification (workspace confinement, cycles, attenuation)
-    if !spec.imports.is_empty() {
-        spec_diags.extend(verify_imports(spec_path, &spec, &display, opts, registry)?);
-        if !spec_diags.is_empty() {
-            finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-            return Ok(());
-        }
-    }
-
-    let impl_path = opts
-        .implementation_path
-        .clone()
-        .or_else(|| companion_impl_path(spec_path));
-
-    if find_dependencies_section(&spec).is_some() && !is_crate_manifest(spec_path) {
-        spec_diags.push(
-            Diagnostic::error(
-                "dependencies",
-                format!(
-                    "'## Dependencies' is only allowed in '_crate.rs.v.md' manifests, not '{display}'"
-                ),
-            )
-            .with_spec(&display),
-        );
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-        return Ok(());
-    }
-
-    if spec.document_kind != DocumentKind::Behavior {
-        verify_non_behavior_spec(
-            spec_path,
-            impl_path.as_deref(),
-            &spec,
-            &display,
-            opts,
-            registry,
-            &mut spec_diags,
-            counters,
-        )?;
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-        return Ok(());
-    }
-
-    let Some(impl_path) = impl_path else {
-        spec_diags.push(
-            Diagnostic::error("export", "could not derive companion .rs path").with_spec(&display),
-        );
-        finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-        return Ok(());
-    };
-
-    if !spec.bindings.is_empty() {
-        let b_out = verify_bindings(spec_path, &spec, &display, opts, registry)?;
-        counters.summary.proofs_proved += b_out.functions_proved;
-        counters.summary.proofs_cached += b_out.cache_hits;
-        spec_diags.extend(b_out.diagnostics);
-        if !spec_diags.is_empty() {
-            finalize_expect_failure(&spec, &display, spec_diags, out_diags);
-            return Ok(());
-        }
-    }
-
-    verify_behavior_impl(
+    verify_composed_spec(
         spec_path,
-        &impl_path,
         &spec,
         &display,
         opts,
@@ -289,7 +166,104 @@ fn verify_single_spec(
         counters,
     )?;
     finalize_expect_failure(&spec, &display, spec_diags, out_diags);
+    record_digest_if_ok(spec_path, &raw_bytes, prev_out_len, out_diags, counters);
     Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn verify_composed_spec(
+    spec_path: &Path,
+    spec: &SpecDocument,
+    display: &str,
+    opts: &VerifyOptions,
+    registry: &mut VerifiedRegistry,
+    spec_diags: &mut Vec<Diagnostic>,
+    counters: &mut RunCounters,
+) -> Result<(), PlimsollError> {
+    let impl_path = opts
+        .implementation_path
+        .clone()
+        .or_else(|| companion_impl_path(spec_path));
+
+    // Stage 2: federated `## Imports` + closed-world `## Topology` verification
+    if !spec.imports.is_empty() {
+        spec_diags.extend(verify_imports(spec_path, spec, display, opts, registry)?);
+    }
+    if spec_diags.is_empty() && spec.topology.is_some() {
+        spec_diags.extend(verify_topology(
+            spec_path,
+            impl_path.as_deref(),
+            spec,
+            display,
+        )?);
+    }
+    if !spec_diags.is_empty() {
+        return Ok(());
+    }
+
+    if find_dependencies_section(spec).is_some() && !is_crate_manifest(spec_path) {
+        spec_diags.push(
+            Diagnostic::error(
+                "dependencies",
+                format!(
+                    "'## Dependencies' is only allowed in '_crate.rs.v.md' manifests, not '{display}'"
+                ),
+            )
+            .with_spec(display),
+        );
+        return Ok(());
+    }
+
+    if spec.document_kind != DocumentKind::Behavior {
+        return verify_non_behavior_spec(
+            spec_path,
+            impl_path.as_deref(),
+            spec,
+            display,
+            opts,
+            registry,
+            spec_diags,
+            counters,
+        );
+    }
+
+    let Some(impl_path) = impl_path else {
+        spec_diags.push(
+            Diagnostic::error("export", "could not derive companion .rs path").with_spec(display),
+        );
+        return Ok(());
+    };
+
+    if !spec.bindings.is_empty() {
+        let b_out = verify_bindings(spec_path, spec, display, opts, registry)?;
+        counters.summary.proofs_proved += b_out.functions_proved;
+        counters.summary.proofs_cached += b_out.cache_hits;
+        spec_diags.extend(b_out.diagnostics);
+        if !spec_diags.is_empty() {
+            return Ok(());
+        }
+    }
+
+    verify_behavior_impl(
+        spec_path, &impl_path, spec, display, opts, registry, spec_diags, counters,
+    )
+}
+
+fn record_digest_if_ok(
+    spec_path: &Path,
+    raw_bytes: &[u8],
+    prev_out_len: usize,
+    out_diags: &[Diagnostic],
+    counters: &mut RunCounters,
+) {
+    if !out_diags[prev_out_len..]
+        .iter()
+        .any(|d| d.severity == Severity::Error)
+    {
+        counters
+            .digests
+            .insert(relative_digest_key(spec_path), sha256_prefixed(raw_bytes));
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -313,6 +287,10 @@ fn verify_non_behavior_spec(
             counters.summary.proofs_cached += b_out.cache_hits;
             spec_diags.extend(b_out.diagnostics);
         }
+    } else if spec.document_kind == DocumentKind::Tests {
+        verify_tests_spec(
+            spec_path, impl_path, spec, display, opts, spec_diags, counters,
+        )?;
     } else if spec.document_kind == DocumentKind::Interface
         && let Some(p) = impl_path
         && p.is_file()

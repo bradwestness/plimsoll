@@ -1,13 +1,19 @@
 //! Monotonic `_crate.rs.v.md` / `_mod.rs.v.md` manifest composition and crate/dependency auditing.
 
+pub(crate) mod attestation;
 pub mod bindings;
 pub(crate) mod bindings_resolve;
+mod blake3_mini;
+pub(crate) mod ceiling;
 pub mod compose;
 pub mod crate_audit;
 pub mod deps_audit;
+pub(crate) mod digests;
 pub mod imports;
 pub mod toml_mini;
 mod toml_parser;
+pub mod topology;
+mod topology_parse;
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};

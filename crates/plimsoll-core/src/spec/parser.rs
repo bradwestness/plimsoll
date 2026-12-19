@@ -42,6 +42,8 @@ pub struct ParseResult {
     pub spec: Option<SpecDocument>,
     /// All collected parse diagnostics.
     pub diagnostics: Vec<Diagnostic>,
+    /// Valid `## Expect Failure` directive captured even when another parse error failed the spec.
+    pub expect_failure: Option<SpecExpectFailure>,
 }
 
 impl ParseResult {
@@ -94,6 +96,7 @@ struct SpecParser {
     expect_stage: Option<String>,
     expect_contains: Option<String>,
     has_expect_section: bool,
+    expect_section_error: bool,
     profile_sections: BTreeMap<String, Vec<String>>,
 
     cur_seq_label: String,
@@ -182,6 +185,14 @@ impl SpecParser {
         self.reject_unfinished_case_binding(None);
 
         self.finalize();
+        let expect_failure = (!self.expect_section_error)
+            .then(|| {
+                self.expect_stage.clone().map(|stage| SpecExpectFailure {
+                    stage,
+                    contains: self.expect_contains.clone(),
+                })
+            })
+            .flatten();
         if self
             .diagnostics
             .iter()
@@ -190,6 +201,7 @@ impl SpecParser {
             return ParseResult {
                 spec: None,
                 diagnostics: self.diagnostics.clone(),
+                expect_failure,
             };
         }
 
@@ -210,16 +222,14 @@ impl SpecParser {
             state_machines: self.state_machines.clone(),
             sequences: self.sequences.clone(),
             topology: self.topology.clone(),
-            expect_failure: self.expect_stage.clone().map(|stage| SpecExpectFailure {
-                stage,
-                contains: self.expect_contains.clone(),
-            }),
+            expect_failure: expect_failure.clone(),
             profile_sections: self.profile_sections.clone(),
         };
 
         ParseResult {
             spec: Some(doc),
             diagnostics: self.diagnostics.clone(),
+            expect_failure,
         }
     }
 
@@ -442,6 +452,7 @@ impl SpecParser {
                     &mut self.expect_stage,
                     &mut self.expect_contains,
                 ) {
+                    self.expect_section_error = true;
                     self.err(msg, Some(line_no), None);
                 }
             }

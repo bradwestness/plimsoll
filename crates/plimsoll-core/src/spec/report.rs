@@ -22,6 +22,9 @@ pub const CANONICAL_STAGES: &[&str] = &[
     "mutation",
 ];
 
+/// Diagnostic code marking an inconclusive solver or runner outcome (`SPEC.md` §11.2).
+pub const INCONCLUSIVE_CODE: &str = "inconclusive";
+
 /// Valid `witness.kind` discriminators in `verify-report.v0.2.schema.json`.
 pub const VALID_WITNESS_KINDS: &[&str] = &[
     "smt", "example", "fuzz", "fsm", "scenario", "simulate", "coverage", "mutation",
@@ -269,6 +272,11 @@ impl Diagnostic {
             self.witness = Some(witness);
         }
         self
+    }
+
+    /// Returns `true` if this diagnostic records an inconclusive solver/runner verdict.
+    pub fn is_inconclusive(&self) -> bool {
+        self.code.as_deref() == Some(INCONCLUSIVE_CODE)
     }
 }
 

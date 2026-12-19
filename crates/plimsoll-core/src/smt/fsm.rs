@@ -434,6 +434,7 @@ pub fn verify_state_machine(
                     "proof",
                     format!("FSM Z3 verification inconclusive: {reason}"),
                 )
+                .with_code(crate::spec::report::INCONCLUSIVE_CODE)
                 .with_spec(spec_path)
                 .with_target(target_name),
             );
