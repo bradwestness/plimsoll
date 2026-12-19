@@ -361,7 +361,7 @@ fn sequence_verifies_returns_and_stdout_notes() {
         r#"# Orders/Lifecycle
 
 ## Permissions
-- Only: `io`
+- Only: `alloc`, `io`
 
 ## Behavior
 

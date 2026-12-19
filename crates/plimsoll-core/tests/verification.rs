@@ -665,7 +665,7 @@ fn enforces_contract_str_len_ascii_soundness_across_given_when_and_invariants() 
 # test/contract_len_inv
 
 ## Permissions
-- Only: `pure`
+- Only: `alloc`
 
 ## Invariants
 - `Tag`: `len(name) <= 32`

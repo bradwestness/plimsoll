@@ -77,6 +77,13 @@ pub fn audit_dependencies_section(
         return Ok(());
     };
     check_direct_runtime_deps(&policy, &runtime_deps, display, diags);
+    crate::manifest::crate_audit::check_local_path_dep_manifests(
+        &abs_dir,
+        &policy.allowed,
+        perms,
+        display,
+        diags,
+    )?;
     check_transitive_lockfile_deps(&abs_dir, &policy, &runtime_deps, display, diags)?;
     Ok(())
 }

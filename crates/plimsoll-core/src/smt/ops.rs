@@ -1,6 +1,7 @@
 //! Pure SMT-LIB2 arithmetic, comparison, bitwise, and Rust method emitters.
 
 use crate::smt::expr::BinOp;
+use crate::smt::int_wrap::{emit_checked_div_rem, emit_plain_shift, wrap_int_expr};
 use crate::smt::types::{IntKind, RustType, SmtVal, is_bv_mode};
 use crate::spec::OverflowMode;
 
@@ -122,8 +123,18 @@ pub fn emit_int_binop(
                 expr,
             })
         }
-        "&" | "|" | "^" | "<<" | ">>" => Err(format!(
-            "bitwise/shift operator '{op}' requires '- Overflow: bv' under '## Limits' (fail-closed)"
+        "<<" | ">>" => Ok(emit_plain_shift(
+            op,
+            kind,
+            kind,
+            lhs,
+            rhs,
+            overflow,
+            path_cond,
+            obligations,
+        )),
+        "&" | "|" | "^" => Err(format!(
+            "bitwise operator '{op}' requires '- Overflow: bv' under '## Limits' (fail-closed)"
         )),
         _ => Err(format!("unsupported integer operator '{op}'")),
     }
@@ -280,6 +291,8 @@ pub fn emit_int_method(
                 ty: RustType::Int(kind),
                 expr: format!("(bvmul {lhs} {rhs})"),
             }),
+            "checked_div" => Ok(emit_checked_div_rem("/", kind, lhs, rhs, overflow)),
+            "checked_rem" => Ok(emit_checked_div_rem("%", kind, lhs, rhs, overflow)),
             _ => Err(format!(
                 "method '.{method}()' is not yet supported in bit-vector mode (fail-closed)"
             )),
@@ -317,6 +330,20 @@ pub fn emit_int_method(
             Ok(SmtVal::Scalar {
                 ty: RustType::Int(kind),
                 expr: clamped,
+            })
+        }
+        "checked_div" => Ok(emit_checked_div_rem("/", kind, lhs, rhs, overflow)),
+        "checked_rem" => Ok(emit_checked_div_rem("%", kind, lhs, rhs, overflow)),
+        "wrapping_add" | "wrapping_sub" | "wrapping_mul" => {
+            let op = match method {
+                "wrapping_add" => "+",
+                "wrapping_sub" => "-",
+                _ => "*",
+            };
+            let raw = format!("({op} {lhs} {rhs})");
+            Ok(SmtVal::Scalar {
+                ty: RustType::Int(kind),
+                expr: wrap_int_expr(&raw, kind),
             })
         }
         "abs_diff" => {

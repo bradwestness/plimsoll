@@ -2,6 +2,9 @@
 
 use syn::Expr;
 
+use crate::smt::int_wrap::{
+    emit_checked_neg, emit_checked_shift, emit_wrapping_neg, emit_wrapping_shift,
+};
 use crate::smt::lower::LowerCtx;
 use crate::smt::ops::{emit_int_cmp, emit_int_method, push_obligation};
 use crate::smt::rust_ops::is_untyped_rust_expr;
@@ -23,12 +26,20 @@ pub(crate) fn is_int_method(method: &str) -> bool {
             | "checked_add"
             | "checked_sub"
             | "checked_mul"
+            | "checked_div"
+            | "checked_rem"
+            | "checked_neg"
+            | "checked_shl"
+            | "checked_shr"
             | "saturating_add"
             | "saturating_sub"
             | "saturating_mul"
             | "wrapping_add"
             | "wrapping_sub"
             | "wrapping_mul"
+            | "wrapping_neg"
+            | "wrapping_shl"
+            | "wrapping_shr"
             | "abs_diff"
     )
 }
@@ -152,19 +163,28 @@ pub(crate) fn lower_int_method_dispatch(
     }
 
     let expected_hint = match method {
-        "checked_add" | "checked_sub" | "checked_mul" => match expected {
+        "checked_add" | "checked_sub" | "checked_mul" | "checked_div" | "checked_rem"
+        | "checked_neg" | "checked_shl" | "checked_shr" => match expected {
             Some(RustType::Option(inner)) if matches!(**inner, RustType::Int(_)) => {
                 Some((**inner).clone())
             }
             _ => None,
         },
         "saturating_add" | "saturating_sub" | "saturating_mul" | "wrapping_add"
-        | "wrapping_sub" | "wrapping_mul" | "clamp" => {
-            expected.filter(|t| matches!(t, RustType::Int(_))).cloned()
-        }
+        | "wrapping_sub" | "wrapping_mul" | "wrapping_neg" | "wrapping_shl" | "wrapping_shr"
+        | "clamp" => expected.filter(|t| matches!(t, RustType::Int(_))).cloned(),
         _ => None,
     };
 
+    if matches!(method, "checked_neg" | "wrapping_neg") {
+        return lower_unary_int_method(ctx, receiver, args, expected_hint.as_ref(), method);
+    }
+    if matches!(
+        method,
+        "checked_shl" | "checked_shr" | "wrapping_shl" | "wrapping_shr"
+    ) {
+        return lower_shift_int_method(ctx, receiver, args, expected_hint.as_ref(), method);
+    }
     if method == "clamp" {
         return lower_clamp(ctx, receiver, args, expected_hint.as_ref());
     }
@@ -188,6 +208,83 @@ pub(crate) fn lower_int_method_dispatch(
     Err(format!(
         "unsupported integer method '.{method}()' (fail-closed)"
     ))
+}
+
+fn lower_unary_int_method(
+    ctx: &mut LowerCtx<'_>,
+    receiver: &Expr,
+    args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+    expected_hint: Option<&RustType>,
+    method: &str,
+) -> Result<SmtVal, String> {
+    if !args.is_empty() {
+        return Err(format!("'.{method}()' takes no arguments"));
+    }
+    let recv = ctx.lower_rust_expr(receiver, expected_hint)?;
+    let (RustType::Int(kind), lhs) = recv.as_scalar()? else {
+        return Err(format!(
+            "unsupported method call '.{method}()' on non-integer (fail-closed)"
+        ));
+    };
+    let kind = *kind;
+    if let Some(RustType::Int(exp_k)) = expected_hint
+        && *exp_k != kind
+    {
+        return Err(format!(
+            "mismatched integer type in '.{method}()' (expected {exp_k:?}, got {kind:?})"
+        ));
+    }
+    match method {
+        "wrapping_neg" => Ok(emit_wrapping_neg(kind, lhs, ctx.overflow)),
+        "checked_neg" => Ok(emit_checked_neg(kind, lhs, ctx.overflow)),
+        _ => Err(format!("unsupported integer method '.{method}()'")),
+    }
+}
+
+fn lower_shift_int_method(
+    ctx: &mut LowerCtx<'_>,
+    receiver: &Expr,
+    args: &syn::punctuated::Punctuated<Expr, syn::Token![,]>,
+    expected_hint: Option<&RustType>,
+    method: &str,
+) -> Result<SmtVal, String> {
+    if args.len() != 1 {
+        return Err(format!("'.{method}()' requires exactly 1 u32 argument"));
+    }
+    let recv = ctx.lower_rust_expr(receiver, expected_hint)?;
+    let (RustType::Int(kind), lhs) = recv.as_scalar()? else {
+        return Err(format!(
+            "unsupported method call '.{method}()' on non-integer (fail-closed)"
+        ));
+    };
+    let kind = *kind;
+    if let Some(RustType::Int(exp_k)) = expected_hint
+        && *exp_k != kind
+    {
+        return Err(format!(
+            "mismatched integer type in '.{method}()' (expected {exp_k:?}, got {kind:?})"
+        ));
+    }
+    let lhs = lhs.to_string();
+    let u32_kind = IntKind {
+        signed: false,
+        bits: 32,
+    };
+    let rhs_val = ctx.lower_rust_expr(&args[0], Some(&RustType::Int(u32_kind)))?;
+    let (RustType::Int(r_kind), rhs) = rhs_val.as_scalar()? else {
+        return Err(format!("'.{method}()' shift count must be u32"));
+    };
+    if *r_kind != u32_kind {
+        return Err(format!(
+            "'.{method}()' shift count must be u32, got {r_kind:?}"
+        ));
+    }
+    let op = if method.ends_with("shl") { "<<" } else { ">>" };
+    if method.starts_with("wrapping_") {
+        Ok(emit_wrapping_shift(op, kind, &lhs, rhs, ctx.overflow))
+    } else {
+        Ok(emit_checked_shift(op, kind, &lhs, rhs, ctx.overflow))
+    }
 }
 
 fn lower_unsigned_abs(

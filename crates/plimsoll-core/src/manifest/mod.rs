@@ -18,6 +18,7 @@ mod topology_parse;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+pub use blake3_mini::blake3_hex;
 pub use compose::compose_with_ancestors;
 pub use crate_audit::audit_crate_manifest;
 use toml_mini::parse_cargo_toml;

@@ -336,6 +336,7 @@ impl LowerCtx<'_> {
                 }
             }
             Expr::Reference(r) => self.lower_rust_expr(&r.expr, expected),
+            Expr::Tuple(t) if t.elems.is_empty() => Ok(SmtVal::Unit),
             _ => Err("unsupported Rust expression in SMT lowering (fail-closed)".to_string()),
         }
     }
