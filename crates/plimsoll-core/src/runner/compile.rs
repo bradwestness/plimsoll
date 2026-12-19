@@ -3,11 +3,10 @@
 use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::fmt::Write as _;
-use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
 use tempfile::TempDir;
@@ -15,6 +14,7 @@ use tempfile::TempDir;
 use crate::limits::clamp_timeout_secs;
 use crate::runner::crate_context;
 use crate::runner::deps::{CompiledDep, compile_enclosing_lib, compile_local_path_deps};
+use crate::runner::proc_exec::run_with_timeout;
 use crate::runner::scope_audit;
 use crate::runner::sim_runtime::EMBEDDED_PLIMSOLL_SIM_LIB;
 use crate::spec::SpecDocument;
@@ -60,12 +60,14 @@ pub(super) struct ExtraRustModule {
     pub(super) has_no_std_attr: bool,
 }
 
-/// Optional compilation overrides for specialized runners (`## Tests` and `## Sequence`).
+/// Optional compilation overrides for specialized runners (`## Tests`, `## Sequence`, coverage, mutation).
 #[derive(Debug, Clone, Default)]
-pub(super) struct CompiledTargetExtra {
+pub(crate) struct CompiledTargetExtra {
     pub(super) force_standalone: bool,
     pub(super) include_enclosing_lib: bool,
     pub(super) extra_deps: Vec<ExtraRustModule>,
+    pub(crate) override_target_source: Option<String>,
+    pub(crate) harness_epilogue: Option<String>,
 }
 
 pub(super) fn run_harness(
@@ -147,16 +149,30 @@ pub(super) fn run_harness_with_extra(
         });
     }
     let mut harness_src = harness_src.to_owned();
+    if let Some(epilogue) = &extra.harness_epilogue
+        && let Some(pos) = harness_src.rfind('}')
+    {
+        harness_src.insert_str(pos, epilogue);
+    }
     let target_rlib = if let (Some(context), Some(path)) = (context, impl_path) {
-        check_target_source(path, rs_src)?;
+        let override_file = extra
+            .override_target_source
+            .as_deref()
+            .map(|src| (path, src));
+        if override_file.is_none() {
+            check_target_source(path, rs_src)?;
+        }
         let rlib = crate_context::compile_target(
             &rustc,
             &context,
             &plimsoll_rlib,
             &mut local_deps,
             work.path(),
+            override_file,
         )?;
-        check_target_source(path, rs_src)?;
+        if override_file.is_none() {
+            check_target_source(path, rs_src)?;
+        }
         if !context.route.is_empty() {
             let module = context.route.join("::");
             let _ = writeln!(
@@ -166,10 +182,11 @@ pub(super) fn run_harness_with_extra(
         }
         rlib
     } else {
+        let effective_src = extra.override_target_source.as_deref().unwrap_or(rs_src);
         compile_named_rlib(
             &rustc,
             "plimsoll_target",
-            rs_src,
+            effective_src,
             has_no_std_attr,
             &plimsoll_rlib,
             &local_deps,
@@ -398,68 +415,6 @@ pub(super) fn attach_local_deps(cmd: &mut Command, local_deps: &[CompiledDep]) {
         dep_arg.push(&dir);
         cmd.arg("-L").arg(dep_arg);
     }
-}
-
-fn run_with_timeout(bin_path: &Path, timeout: Duration) -> Result<RunOutput, String> {
-    let mut child = Command::new(bin_path)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("failed to spawn scenario/fuzz harness: {e}"))?;
-
-    let mut stdout_pipe = child
-        .stdout
-        .take()
-        .ok_or_else(|| "missing harness stdout pipe".to_string())?;
-    let mut stderr_pipe = child
-        .stderr
-        .take()
-        .ok_or_else(|| "missing harness stderr pipe".to_string())?;
-
-    let stdout_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let stderr_handle = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buf);
-        buf
-    });
-
-    let start = Instant::now();
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) => {
-                if start.elapsed() >= timeout {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = stdout_handle.join();
-                    let _ = stderr_handle.join();
-                    return Err(format!(
-                        "scenario/fuzz execution timed out after {}s",
-                        timeout.as_secs()
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!("error waiting for scenario/fuzz harness: {e}"));
-            }
-        }
-    };
-
-    let stdout_bytes = stdout_handle.join().unwrap_or_default();
-    let stderr_bytes = stderr_handle.join().unwrap_or_default();
-    Ok(RunOutput {
-        success: status.success(),
-        stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
-        stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
-    })
 }
 
 pub(super) fn truncate_stderr(bytes: &[u8]) -> String {

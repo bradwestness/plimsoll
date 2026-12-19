@@ -75,7 +75,7 @@ impl ToolInfo {
 }
 
 /// Aggregate deterministic completeness ratio (`count <= total`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompletenessMetric {
     /// Covered branches or killed mutants.

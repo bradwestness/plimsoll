@@ -437,12 +437,19 @@ pub(super) fn compile_target(
     plimsoll_rlib: &Path,
     local_deps: &mut Vec<CompiledDep>,
     work_dir: &Path,
+    override_file: Option<(&Path, &str)>,
 ) -> Result<PathBuf, String> {
-    let source = if context.insertions.is_empty() {
+    let source = if context.insertions.is_empty() && override_file.is_none() {
         context.target.src_path.clone()
     } else {
         let overlay = work_dir.join("crate");
-        crate_overlay::create(&context.package.workspace, &overlay, &context.insertions)?;
+        let replacements: Vec<(&Path, &str)> = override_file.into_iter().collect();
+        crate_overlay::create(
+            &context.package.workspace,
+            &overlay,
+            &context.insertions,
+            &replacements,
+        )?;
         let root = context
             .target
             .src_path

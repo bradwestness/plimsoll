@@ -40,7 +40,7 @@ pub fn run_tests_suite(
     let extra = CompiledTargetExtra {
         force_standalone: true,
         include_enclosing_lib: true,
-        extra_deps: Vec::new(),
+        ..CompiledTargetExtra::default()
     };
 
     let run = match run_harness_with_extra(

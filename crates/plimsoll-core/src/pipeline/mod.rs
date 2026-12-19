@@ -1,5 +1,6 @@
 //! Multi-stage VerifiedMark verification pipeline (`SPEC.md` §12, 11 canonical stages).
 
+mod completeness_stage;
 mod discovery;
 pub(crate) mod stages;
 
@@ -18,6 +19,9 @@ use crate::manifest::digests::{relative_digest_key, sha256_prefixed};
 use crate::manifest::imports::verify_imports;
 use crate::manifest::topology::verify_topology;
 use crate::manifest::{audit_crate_manifest, compose_with_ancestors, is_crate_manifest};
+use crate::pipeline::completeness_stage::{
+    enforce_completeness_thresholds, format_passing_message, has_errors, run_completeness_stages,
+};
 use crate::pipeline::stages::{
     finalize_expect_failure, finalize_expect_failure_with, run_exec_stages, run_proof_stage,
     verify_tests_spec,
@@ -48,6 +52,26 @@ pub struct VerifyOptions {
     pub function_filter: Option<BTreeSet<String>>,
     /// Optional path to a JSON attestations file for cross-profile `## Imports` receipts.
     pub attestations_path: Option<PathBuf>,
+    /// Enable optional Stage 10 (`coverage`) deterministic branch coverage measurement.
+    pub coverage: bool,
+    /// Optional minimum branch coverage percentage (`0..=100`); implies `coverage = true`.
+    pub min_coverage: Option<u8>,
+    /// Enable optional Stage 11 (`mutation`) deterministic mutation completeness testing.
+    pub mutation: bool,
+    /// Optional minimum mutation completeness percentage (`0..=100`); implies `mutation = true`.
+    pub min_mutation: Option<u8>,
+}
+
+impl VerifyOptions {
+    /// Returns `true` when Stage 10 (`coverage`) is enabled directly or via `min_coverage`.
+    pub const fn run_coverage(&self) -> bool {
+        self.coverage || self.min_coverage.is_some()
+    }
+
+    /// Returns `true` when Stage 11 (`mutation`) is enabled directly or via `min_mutation`.
+    pub const fn run_mutation(&self) -> bool {
+        self.mutation || self.min_mutation.is_some()
+    }
 }
 
 #[derive(Default)]
@@ -76,18 +100,13 @@ pub fn verify_paths(
         )?;
     }
 
+    enforce_completeness_thresholds(opts, &mut counters.summary, &mut diagnostics);
+
     let first_fail = diagnostics.iter().find(|d| d.severity == Severity::Error);
     let passed = first_fail.is_none();
     let stage = first_fail.map_or_else(|| "ok".to_string(), |d| d.stage.clone());
     let message = if passed {
-        format!(
-            "Verified {} spec(s): {} proof(s) proved ({} cached), {} example row(s), {} state machine(s).",
-            counters.summary.specs_checked,
-            counters.summary.proofs_proved,
-            counters.summary.proofs_cached,
-            counters.summary.examples_checked,
-            counters.summary.state_machines_verified,
-        )
+        format_passing_message(&counters.summary)
     } else {
         first_fail.map_or_else(|| "Verification failed.".to_string(), |d| d.message.clone())
     };
@@ -414,7 +433,7 @@ fn verify_behavior_impl(
         &mut counters.summary,
     )?;
     registry.in_progress.remove(&spec_canon);
-    if spec_diags.is_empty() && opts.function_filter.is_none() {
+    if !has_errors(spec_diags) && opts.function_filter.is_none() {
         run_exec_stages(
             spec,
             &merged_module,
@@ -427,7 +446,23 @@ fn verify_behavior_impl(
             counters,
         );
     }
-    if spec_diags.is_empty() {
+    if !has_errors(spec_diags) && (opts.run_coverage() || opts.run_mutation()) {
+        run_completeness_stages(
+            spec,
+            &merged_module,
+            &imported,
+            &syn_file,
+            &rs_src,
+            impl_path,
+            spec_path,
+            display,
+            &proved_fns,
+            opts,
+            spec_diags,
+            counters,
+        )?;
+    }
+    if !has_errors(spec_diags) {
         if opts.function_filter.is_none() {
             let mut constants = module.consts.clone();
             for c in &spec.constants {
@@ -448,7 +483,7 @@ fn verify_behavior_impl(
                 },
             );
         }
-    } else if let Some(first) = spec_diags.first() {
+    } else if let Some(first) = spec_diags.iter().find(|d| d.severity == Severity::Error) {
         registry.failed.insert(spec_canon, first.message.clone());
     }
     Ok(())

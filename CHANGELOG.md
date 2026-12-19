@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Optional Stage 10 (`coverage`) & Stage 11 (`mutation`) Completeness Gates (`completeness/{mod,coverage,mutate_ast,equivalence,mutation}.rs`, `pipeline/completeness_stage.rs`, `cargo plimsoll verify --coverage --mutation`):**
+  - Added opt-in `--coverage` / `--min-coverage <pct>` flags on `cargo plimsoll verify` to instrument verified Rust functions with `#![no_std]`-safe `AtomicBool` branch probes across GFM example tables, `#### Case`, `#### Fuzz`, `#### Scenario`, `## Sequence`, and `#### Simulate`, emitting `summary.branch_coverage` (`{ count, total }`) and failing at `stage: "coverage"` when below threshold.
+  - Added opt-in `--mutation` / `--min-mutation <pct>` flags on `cargo plimsoll verify` to generate deterministic AST mutants (relational, arithmetic, compound assignment, boolean, unary, and boolean-literal operators), kill mutants via Z3 proofs and concrete checks, filter provably equivalent mutants via Z3 equivalence checking only when both proof domain and all concrete checks agree (`SPEC.md` §12), emit `summary.mutation_completeness` (`{ count, total }`) plus `stage: "mutation"` diagnostics with distinguishing witnesses, and fail at `stage: "mutation"` when below threshold.
+
 ### Changed
 - **Site & Wiki 6-Profile Ecosystem Parity (`site/`, `docs/`):** Updated `site/index.html`, `docs/Home.md`, `docs/Spec-Format.md`, and `docs/_Sidebar.md` for `v0.5.0` (`verifiedmark-rust/0.2` on VerifiedMark `v0.2.4`), adding direct links to `cargo-plimsoll` on crates.io, GitHub Releases, canonical `profiles/rust.md`, `CONFORMANCE.md`, all 6 VerifiedMark ecosystem verifiers, and new Core 0.2 / Rust 0.2 features (`## Tests`, `## Sequence`, `## Topology`, `## Imports` receipts + `digests`, hardened FSMs, and wrapping/checked ops).
 
