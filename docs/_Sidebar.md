@@ -1,4 +1,4 @@
-**Plimsoll (`v0.5.0`)**
+**Plimsoll (`v0.6.0`)**
 
 - [[Home]]
 - [[Spec Format|Spec-Format]]

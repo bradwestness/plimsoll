@@ -7,6 +7,27 @@ fn cargo_plimsoll_bin() -> &'static str {
 }
 
 #[test]
+fn version_flag_works_both_directly_and_via_cargo_subcommand() {
+    let expected = env!("CARGO_PKG_VERSION");
+    for args in [&["--version"][..], &["plimsoll", "--version"][..]] {
+        let out = Command::new(cargo_plimsoll_bin())
+            .args(args)
+            .output()
+            .expect("run cargo-plimsoll");
+        assert!(
+            out.status.success(),
+            "args {args:?} failed: {}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            stdout.contains(expected),
+            "expected version {expected} in stdout for {args:?}, got: {stdout}"
+        );
+    }
+}
+
+#[test]
 fn setup_rejects_conflicting_check_and_force_flags() {
     let out = Command::new(cargo_plimsoll_bin())
         .args(["plimsoll", "setup", "--check", "--force"])

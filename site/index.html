@@ -27,7 +27,7 @@
     "@context": "https://schema.org",
     "@type": "SoftwareSourceCode",
     "name": "Plimsoll",
-    "version": "0.5.0",
+    "version": "0.6.0",
     "url": "https://plimsoll.westness.cc/",
     "codeRepository": "https://github.com/bradwestness/plimsoll",
     "programmingLanguage": "Rust",
@@ -202,7 +202,7 @@
               <div class="porthole-mount">
                 <img class="hero-logo" src="assets/logo.png" onerror="this.src='assets/plimsoll.svg'" alt="Plimsoll P-Monogram Load-Line Logo" width="124" height="124" />
               </div>
-              <p class="hero-kicker">Plimsoll v0.5.0 &middot; verifiedmark-rust/0.2 (VerifiedMark v0.2.4) &middot; Z3 Formal Proofs</p>
+              <p class="hero-kicker">Plimsoll v0.6.0 &middot; verifiedmark-rust/0.2 (VerifiedMark v0.2.4) &middot; Z3 Formal Proofs</p>
               <h1>Spec-driven formal verification for Rust</h1>
               <p class="epigraph">&ldquo;Keep your Cargo above the Plimsoll line.&rdquo;</p>
               <p class="subtitle">
@@ -238,7 +238,7 @@
             <div class="title-block" aria-label="Vessel specifications">
               <div class="tb-cell">
                 <span class="tb-label">Release</span>
-                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.5.0</a> &middot; Stable Rust (Ed. 2024)</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.6.0</a> &middot; Stable Rust (Ed. 2024)</span>
               </div>
               <div class="tb-cell">
                 <span class="tb-label">Profile</span>
@@ -332,7 +332,8 @@
               </div>
               <p>
                 Execute Markdown example tables, <code>## Tests</code>, <code>#### Case</code> / <code>@file</code>,
-                seeded <code>#### Fuzz</code>, and <code>#### Simulate</code> sweeps, or compile tables into
+                seeded <code>#### Fuzz</code>, and <code>#### Simulate</code> sweeps—plus opt-in
+                <code>--coverage</code> and <code>--mutation</code> completeness gates—or compile tables into
                 <code>cargo test</code> with <code>plimsoll::spec_tests!</code> under <code>[dev-dependencies]</code>.
               </p>
             </article>
@@ -457,7 +458,10 @@ cargo plimsoll init --sample
 cargo plimsoll verify ./crates
 
 <span class="tok-cm"># Emit canonical verifiedmark-report/0.2 JSON for CI or coding agents</span>
-cargo plimsoll verify ./crates --json</code></pre>
+cargo plimsoll verify ./crates --json
+
+<span class="tok-cm"># Optional Stage 10/11 branch coverage and mutation completeness gates</span>
+cargo plimsoll verify ./crates --coverage --mutation --json</code></pre>
 
           <aside class="callout-note">
             <p>
@@ -475,7 +479,7 @@ cargo plimsoll verify ./crates --json</code></pre>
 
   <footer class="footer">
     <div class="container footer-inner">
-      <span>Plimsoll v0.5.0 &middot; MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
+      <span>Plimsoll v0.6.0 &middot; MIT Licensed &middot; Stable Rust (Edition 2024) &middot; by <a href="https://westness.cc">Brad Westness</a></span>
       <span>
         <a href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll</a> &middot;
         <a href="https://crates.io/crates/plimsoll">plimsoll</a> &middot;

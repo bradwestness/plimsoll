@@ -33,6 +33,7 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum TopCommand {
     /// Invoked automatically when executed via `cargo plimsoll <subcommand>`.
+    #[command(version)]
     Plimsoll {
         #[command(subcommand)]
         command: PlimsollCommand,

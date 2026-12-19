@@ -1,12 +1,12 @@
 # Plimsoll Documentation
 
-Welcome to the **Plimsoll** (`v0.5.0`) Wiki—the Rust toolchain implementing [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) (VerifiedMark `v0.2.4`) and the canonical [Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
+Welcome to the **Plimsoll** (`v0.6.0`) Wiki—the Rust toolchain implementing [VerifiedMark Core `v0.2`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) (VerifiedMark `v0.2.4`) and the canonical [Rust Profile (`verifiedmark-rust/0.2`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
 
 ## Packages & Releases
 
 - **CLI (`cargo plimsoll`):** [`cargo-plimsoll` on crates.io](https://crates.io/crates/cargo-plimsoll) (`cargo install cargo-plimsoll`)
 - **Dev Test Harness:** [`plimsoll` on crates.io](https://crates.io/crates/plimsoll) · [Docs.rs](https://docs.rs/plimsoll)
-- **Releases & Conformance:** [GitHub Releases (`v0.5.0`)](https://github.com/bradwestness/plimsoll/releases) · [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) (VerifiedMark `v0.2.4`)
+- **Releases & Conformance:** [GitHub Releases (`v0.6.0`)](https://github.com/bradwestness/plimsoll/releases) · [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) (VerifiedMark `v0.2.4`)
 
 ## Contents
 
