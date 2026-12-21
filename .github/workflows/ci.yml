@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
-          ref: e5325fecce517a57f6c06cfe5c58929f7e06dcda # v0.4.0-draft
+          ref: e2b7189cfb27c7136fa1af32f372d0a48b2930cd # v0.4.0
           path: .verifiedmark-reference
 
       - name: Install Z3

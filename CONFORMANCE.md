@@ -1,18 +1,18 @@
 # VerifiedMark Conformance (`plimsoll`)
 
-This document records **Plimsoll** (`v0.7.0`)'s conformance against the frozen [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.3.0` (`ba12cc5e`, commit `ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025`) specification suite and conformance corpus.
+This document records **Plimsoll** (`v0.8.0`)'s conformance against the frozen [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.3.0` (`e2b7189c`, commit `e2b7189cfb27c7136fa1af32f372d0a48b2930cd`) specification suite and conformance corpus.
 
 ## Supported Specification Surfaces
 
 | Surface | Target Version | Status |
 | :--- | :--- | :--- |
-| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.3` | Conformant (frozen) |
-| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.3` | Conformant (frozen) |
-| AST Schema (`schemas/ast.v0.3.schema.json`) | `verifiedmark-ast/0.3` | Conformant (frozen) |
-| Verification Report (`schemas/verify-report.v0.3.schema.json`) | `verifiedmark-report/0.3` | Conformant (frozen) |
+| VerifiedMark Core (`SPEC.md`) | `verifiedmark-core/0.4` | Conformant (frozen) |
+| Rust Profile (`profiles/rust.md`) | `verifiedmark-rust/0.4` | Conformant (frozen) |
+| AST Schema (`schemas/ast.v0.3.schema.json`) | `verifiedmark-ast/0.4` | Conformant (frozen) |
+| Verification Report (`schemas/verify-report.v0.3.schema.json`) | `verifiedmark-report/0.4` | Conformant (frozen) |
 | MCP Oracle Contract (`schemas/oracle-mcp.v0.3.schema.json`) | `verifiedmark-oracle-mcp/0.3` | Conformant (frozen) |
 
-## Core `0.3` Coverage Matrix
+## Core `0.4` Coverage Matrix
 
 | Area | Spec Section | Status & Notes |
 | :--- | :--- | :--- |
@@ -24,10 +24,10 @@ This document records **Plimsoll** (`v0.7.0`)'s conformance against the frozen [
 | `## State Machine` / `#### State Machine` | Core §9.1, Rust §5 | Exhaustive SMT transition equivalence, reachability/dead-end checks, `- Verify:`, `- Terminal check:`, `- Accepted:`/`- Rejected:`, inherent/trait methods, and full Rust transition signature set (`(State, State) -> bool`, `(State, Event) -> bool \| Option<State> \| Result<State, E> \| State \| PayloadEnum`, `(&mut State, Event) -> bool \| Result<(), E>`). Discharges panic, overflow, and portable pointer-width obligations inside transition bodies. |
 | `## Sequence` / `#### Sequence` | Core §9.2 | Parses `participant`/`actor <Alias> as <workspace/module>`, rejects duplicate aliases at `parse`, resolves multi-receiver workspace targets at `dependencies` before export lookup, allows unbound external callers, executes nested/flat calls, checks typed returns / `_` / `any` wildcards, and asserts `Note ...: stdout "..."` at `stage: "scenario"`. |
 | `## Topology` | Core §9.3 | Validates Mermaid `flowchart LR\|RL\|TB\|TD\|BT` edges, capability labels, cycle freedom, and closed-world parity against `## Imports` and Rust module dependencies at `stage: "dependencies"`. |
-| `## Interface`, `## Implements`, `## Bindings`, `## Imports` | Core §10, Rust §6 | Behavioral subtyping via SMT overlay, type-qualified bindings, local and cross-profile `## Imports` receipts (`<spec>.verified.json` sidecar and `--attestations <file>` validating `verifiedmark-report/0.3` `evidence[]`: `passed`, `eligible`, `spec_digest`, `core`, `profile`, `checked_inputs`, optional `artifact`, `effective_policy.overflow`, and monotonic permissions subset, plus cycle detection). |
+| `## Interface`, `## Implements`, `## Bindings`, `## Imports` | Core §10, Rust §6 | Behavioral subtyping via SMT overlay, type-qualified bindings, local and cross-profile `## Imports` receipts (`<spec>.verified.json` sidecar and `--attestations <file>` validating `verifiedmark-report/0.4` `evidence[]`: `passed`, `eligible`, `spec_digest`, `core`, `profile`, `checked_inputs`, optional `artifact`, `effective_policy.overflow`, and monotonic permissions subset, plus cycle detection). |
 | `## Tests` | Core §11.1 | Compiles and executes zero-arg `-> bool` and `-> ()` / `unit` test functions at `stage: "scenario"`; enforces exclusion from production library exports and production `## Imports`. |
 | `## Expect Failure` | Core §11.2 | Evaluates matching stage/substring including `Stage: parse`; inconclusive solver (`unknown`/`timeout`) and runner timeout outcomes (`code: "inconclusive"`) never satisfy `## Expect Failure`. |
-| Verification Report, `digests` & `evidence[]` | `ORACLE.md` §1.3 | Emits `verifiedmark-report/0.3` JSON with `sha256:<64 hex>` spec digests, structured per-subject federation `evidence[]`, and deterministic witnesses. |
+| Verification Report, `digests` & `evidence[]` | `ORACLE.md` §1.3 | Emits `verifiedmark-report/0.4` JSON with `sha256:<64 hex>` spec digests, structured per-subject federation `evidence[]`, and deterministic witnesses. |
 
 ## Rust Profile `0.3` Coverage
 
@@ -60,6 +60,6 @@ python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-gates ru
   ./target/debug/cargo-plimsoll plimsoll verify --json
 python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-core rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
-python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-03 rust \
+python3 /path/to/verifiedmark/scripts/check-shared-execution.py --probe-04 rust \
   ./target/debug/cargo-plimsoll plimsoll verify --json
 ```
