@@ -37,7 +37,9 @@ enum HttpStub {
 pub struct SimHost {
     now_ms: i64,
     rng_state: u64,
+    stdin: Vec<u8>,
     stdout: String,
+    stderr: String,
     fs: BTreeMap<String, Vec<u8>>,
     db: BTreeMap<String, Vec<u8>>,
     http_routes: BTreeMap<(String, String), HttpStub>,
@@ -56,7 +58,9 @@ impl SimHost {
         Self {
             now_ms: 1_700_000_000_000,
             rng_state: state,
+            stdin: Vec::new(),
             stdout: String::new(),
+            stderr: String::new(),
             fs: BTreeMap::new(),
             db: BTreeMap::new(),
             http_routes: BTreeMap::new(),
@@ -144,6 +148,16 @@ impl SimHost {
         x.wrapping_mul(0x2545_F491_4F6C_DD1D)
     }
 
+    /// Sets the scripted virtual stdin bytes.
+    pub fn set_stdin(&mut self, bytes: impl AsRef<[u8]>) {
+        self.stdin = bytes.as_ref().to_vec();
+    }
+
+    /// Returns the scripted virtual stdin bytes.
+    pub fn stdin(&self) -> &[u8] {
+        &self.stdin
+    }
+
     /// Appends UTF-8 text to captured stdout.
     pub fn write_stdout(&mut self, text: &str) {
         self.stdout.push_str(text);
@@ -157,6 +171,21 @@ impl SimHost {
     /// Returns `true` if captured stdout contains `needle`.
     pub fn stdout_contains(&self, needle: &str) -> bool {
         self.stdout.contains(needle)
+    }
+
+    /// Appends UTF-8 text to captured stderr.
+    pub fn write_stderr(&mut self, text: &str) {
+        self.stderr.push_str(text);
+    }
+
+    /// Returns captured stderr.
+    pub fn stderr(&self) -> &str {
+        &self.stderr
+    }
+
+    /// Returns `true` if captured stderr contains `needle`.
+    pub fn stderr_contains(&self, needle: &str) -> bool {
+        self.stderr.contains(needle)
     }
 
     /// Returns `true` if the virtual filesystem contains `path`.

@@ -84,7 +84,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           repository: bradwestness/verifiedmark
-          ref: ba12cc5e6ac998ab6c8b5eb27753b5fff56a3025 # v0.3.0
+          ref: e5325fecce517a57f6c06cfe5c58929f7e06dcda # v0.4.0-draft
           path: .verifiedmark-reference
 
       - name: Install Z3
@@ -138,3 +138,4 @@ jobs:
           python3 .verifiedmark-reference/scripts/check-shared-execution.py --probe-gates rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json
           python3 .verifiedmark-reference/scripts/check-shared-execution.py --probe-core rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json
           python3 .verifiedmark-reference/scripts/check-shared-execution.py --probe-03 rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json
+          python3 .verifiedmark-reference/scripts/check-shared-execution.py --probe-04 rust "$PWD/target/debug/cargo-plimsoll" plimsoll verify --json

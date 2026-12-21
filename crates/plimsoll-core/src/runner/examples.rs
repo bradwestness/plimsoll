@@ -61,11 +61,14 @@ fn parse_table(
     let requires_return = !matches!(function.return_type.as_str(), "()" | "unit");
     if table.headers.len() != header_set.len()
         || (requires_return && !header_set.contains("returns"))
-        || header_set
-            .iter()
-            .any(|key| !params.contains(key) && !matches!(*key, "returns" | "seed" | "stdout"))
+        || header_set.iter().any(|key| {
+            !params.contains(key)
+                && !matches!(*key, "returns" | "seed" | "stdin" | "stdout" | "stderr")
+        })
     {
-        return Err("expected unique argument, returns, seed, or stdout columns".to_string());
+        return Err(
+            "expected unique argument, returns, seed, stdin, stdout, or stderr columns".to_string(),
+        );
     }
     table
         .rows
@@ -165,6 +168,16 @@ fn parse_row(
         let seed = seed.trim().parse().map_err(|_| "invalid example seed")?;
         steps.insert(0, ParsedScenarioStep::Given(GivenStep::Seed { seed }));
     }
+    if let Some(stdin) = cells.get("stdin")
+        && !inputs.contains_key("stdin")
+    {
+        let expected_stdin = resolve_cell(stdin, constants, module, directory, "bytes")?;
+        let bytes = crate::runner::literals::parse_exact_bytes_literal(&expected_stdin)?;
+        steps.insert(
+            0,
+            ParsedScenarioStep::Given(GivenStep::Stdin { input: bytes }),
+        );
+    }
     let expected = cells.get("returns").map_or(Ok("()".to_string()), |val| {
         resolve_cell(val, constants, module, directory, return_type)
     })?;
@@ -178,6 +191,15 @@ fn parse_row(
         let expected_stdout = resolve_cell(stdout, constants, module, directory, "bytes")?;
         steps.push(ParsedScenarioStep::Then(parse_then(
             &format!("stdout == {expected_stdout}"),
+            Some(return_type),
+        )?));
+    }
+    if let Some(stderr) = cells.get("stderr")
+        && !inputs.contains_key("stderr")
+    {
+        let expected_stderr = resolve_cell(stderr, constants, module, directory, "bytes")?;
+        steps.push(ParsedScenarioStep::Then(parse_then(
+            &format!("stderr == {expected_stderr}"),
             Some(return_type),
         )?));
     }

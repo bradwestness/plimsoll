@@ -63,6 +63,23 @@ pub(crate) fn parse_then(
         }
         return Err(format!("unsupported 'stdout' assertion '{expr}'"));
     }
+    if let Some(rest) = expr.strip_prefix("stderr") {
+        if last_call_return_ty.is_none() {
+            return Err("'Then stderr ...' requires a preceding 'When <fn>(...)' step".to_string());
+        }
+        let tail = rest.trim_start();
+        if let Some(rhs) = tail.strip_prefix("==") {
+            return Ok(ThenStep::StderrEq {
+                expected: parse_exact_bytes_literal(rhs)?,
+            });
+        }
+        if let Some(rhs) = tail.strip_prefix("contains ") {
+            return Ok(ThenStep::StderrContains {
+                needle: parse_exact_bytes_literal(rhs)?,
+            });
+        }
+        return Err(format!("unsupported 'stderr' assertion '{expr}'"));
+    }
     if let Some((key, rest)) = parse_bracket_store(expr, "db")? {
         if rest == "is absent" {
             return Ok(ThenStep::DbAbsent { key });

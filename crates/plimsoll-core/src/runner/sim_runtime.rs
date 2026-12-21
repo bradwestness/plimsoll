@@ -13,12 +13,20 @@ pub enum BridgedMethod {
     NowMillis,
     /// `fn next_u64(&mut self) -> u64`
     NextU64,
+    /// `fn stdin(&self) -> &[u8]`
+    Stdin,
     /// `fn write_stdout(&mut self, text: &str)`
     WriteStdout,
     /// `fn stdout(&self) -> &str`
     Stdout,
     /// `fn stdout_contains(&self, needle: &str) -> bool`
     StdoutContains,
+    /// `fn write_stderr(&mut self, text: &str)`
+    WriteStderr,
+    /// `fn stderr(&self) -> &str`
+    Stderr,
+    /// `fn stderr_contains(&self, needle: &str) -> bool`
+    StderrContains,
     /// `fn fs_exists(&self, path: &str) -> bool`
     FsExists,
     /// `fn fs_read(&self, path: &str) -> Option<&[u8]>`
@@ -105,9 +113,13 @@ fn match_sim_host_method(sig: &syn::Signature) -> Option<BridgedMethod> {
     match (name.as_str(), arg_count, ret.as_str()) {
         ("now_millis", 1, "i64") => Some(BridgedMethod::NowMillis),
         ("next_u64", 1, "u64") => Some(BridgedMethod::NextU64),
+        ("stdin", 1, "&[u8]") => Some(BridgedMethod::Stdin),
         ("write_stdout", 2, "()") => Some(BridgedMethod::WriteStdout),
         ("stdout", 1, "&str") => Some(BridgedMethod::Stdout),
         ("stdout_contains", 2, "bool") => Some(BridgedMethod::StdoutContains),
+        ("write_stderr", 2, "()") => Some(BridgedMethod::WriteStderr),
+        ("stderr", 1, "&str") => Some(BridgedMethod::Stderr),
+        ("stderr_contains", 2, "bool") => Some(BridgedMethod::StderrContains),
         ("fs_exists", 2, "bool") => Some(BridgedMethod::FsExists),
         ("fs_read", 2, "Option<&[u8]>") => Some(BridgedMethod::FsRead),
         ("fs_write", 3, "()") => Some(BridgedMethod::FsWrite),
@@ -144,12 +156,20 @@ pub fn emit_host_trait_bridges(out: &mut String, host_traits: &[LocalHostTrait])
             let body = match method {
                 BridgedMethod::NowMillis => "fn now_millis(&self) -> i64 { self.0.now_millis() }",
                 BridgedMethod::NextU64 => "fn next_u64(&mut self) -> u64 { self.0.next_u64() }",
+                BridgedMethod::Stdin => "fn stdin(&self) -> &[u8] { self.0.stdin() }",
                 BridgedMethod::WriteStdout => {
                     "fn write_stdout(&mut self, text: &str) { self.0.write_stdout(text); }"
                 }
                 BridgedMethod::Stdout => "fn stdout(&self) -> &str { self.0.stdout() }",
                 BridgedMethod::StdoutContains => {
                     "fn stdout_contains(&self, needle: &str) -> bool { self.0.stdout_contains(needle) }"
+                }
+                BridgedMethod::WriteStderr => {
+                    "fn write_stderr(&mut self, text: &str) { self.0.write_stderr(text); }"
+                }
+                BridgedMethod::Stderr => "fn stderr(&self) -> &str { self.0.stderr() }",
+                BridgedMethod::StderrContains => {
+                    "fn stderr_contains(&self, needle: &str) -> bool { self.0.stderr_contains(needle) }"
                 }
                 BridgedMethod::FsExists => {
                     "fn fs_exists(&self, path: &str) -> bool { self.0.fs_exists(path) }"
@@ -220,7 +240,9 @@ pub mod sim {
     pub struct SimHost {
         now_ms: i64,
         rng_state: u64,
+        stdin: Vec<u8>,
         stdout: String,
+        stderr: String,
         fs: BTreeMap<String, Vec<u8>>,
         db: BTreeMap<String, Vec<u8>>,
         http_routes: BTreeMap<(String, String), HttpStub>,
@@ -234,7 +256,9 @@ pub mod sim {
             Self {
                 now_ms: 1_700_000_000_000,
                 rng_state: state,
+                stdin: Vec::new(),
                 stdout: String::new(),
+                stderr: String::new(),
                 fs: BTreeMap::new(),
                 db: BTreeMap::new(),
                 http_routes: BTreeMap::new(),
@@ -294,9 +318,14 @@ pub mod sim {
             x.wrapping_mul(0x2545_F491_4F6C_DD1D)
         }
 
+        pub fn set_stdin(&mut self, bytes: impl AsRef<[u8]>) { self.stdin = bytes.as_ref().to_vec(); }
+        pub fn stdin(&self) -> &[u8] { &self.stdin }
         pub fn write_stdout(&mut self, text: &str) { self.stdout.push_str(text); }
         pub fn stdout(&self) -> &str { &self.stdout }
         pub fn stdout_contains(&self, needle: &str) -> bool { self.stdout.contains(needle) }
+        pub fn write_stderr(&mut self, text: &str) { self.stderr.push_str(text); }
+        pub fn stderr(&self) -> &str { &self.stderr }
+        pub fn stderr_contains(&self, needle: &str) -> bool { self.stderr.contains(needle) }
         pub fn fs_exists(&self, path: &str) -> bool { self.fs.contains_key(path) }
         pub fn db_exists(&self, key: &str) -> bool { self.db.contains_key(key) }
         pub fn fs_read(&self, path: &str) -> Option<&[u8]> { self.fs.get(path).map(Vec::as_slice) }

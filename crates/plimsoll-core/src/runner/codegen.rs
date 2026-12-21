@@ -80,6 +80,7 @@ fn emit_scenario_fn(
     out.push_str("    let outcome: Result<(), String> = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<(), String> {\n");
     out.push_str("        let mut __host = plimsoll::sim::SimHost::new(__scenario_seed);\n");
     out.push_str("        let mut __stdout_mark: usize = 0;\n");
+    out.push_str("        let mut __stderr_mark: usize = 0;\n");
     out.push_str("        let mut __http_mark: usize = 0;\n");
     out.push_str("        let mut __unmocked_mark: usize = 0;\n");
     out.push_str("        let mut __last_fault: Option<String> = None;\n");
@@ -200,6 +201,13 @@ pub(crate) fn emit_given_step(out: &mut String, step_no: usize, g: &GivenStep) {
         GivenStep::Seed { seed } => {
             let _ = writeln!(out, "        __host.set_seed({seed}u64);");
         }
+        GivenStep::Stdin { input } => {
+            let _ = writeln!(
+                out,
+                "        __host.set_stdin({});",
+                emit_byte_slice_expr(input)
+            );
+        }
     }
 }
 
@@ -224,6 +232,7 @@ fn emit_when_step(out: &mut String, step_no: usize, w: &WhenStep, call_counter: 
             let res_var = format!("__call_res_{call_counter}");
             out.push_str("        if __fault_unsettled { return Err(format!(\"panic during scenario: {}\", __last_fault.as_deref().unwrap_or(\"unknown\"))); }\n");
             out.push_str("        __stdout_mark = __host.stdout().len();\n");
+            out.push_str("        __stderr_mark = __host.stderr().len();\n");
             out.push_str("        __http_mark = __host.http_calls().len();\n");
             out.push_str("        __unmocked_mark = __host.unmocked_http_count();\n");
             if given_checks.is_empty() {
@@ -335,20 +344,10 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
                 "        if !__plimsoll_contains_bytes(__val_{step_no}, {n}) {{ return Err(format!(\"step #{step_no} (Then returns contains ...): return value {{:?}} did not contain {{:?}}\", __val_{step_no}, String::from_utf8_lossy({n}))); }}"
             );
         }
-        ThenStep::StdoutEq { expected } => {
-            let e = emit_byte_slice_expr(expected);
-            let _ = writeln!(
-                out,
-                "        let __actual_stdout = &__host.stdout().as_bytes()[__stdout_mark..];\n        if __actual_stdout != {e} {{ return Err(format!(\"step #{step_no} (Then stdout == ...): got {{:?}}, expected {{:?}}\", String::from_utf8_lossy(__actual_stdout), String::from_utf8_lossy({e}))); }}"
-            );
-        }
-        ThenStep::StdoutContains { needle } => {
-            let n = emit_byte_slice_expr(needle);
-            let _ = writeln!(
-                out,
-                "        let __actual_stdout = &__host.stdout().as_bytes()[__stdout_mark..];\n        if !__bytes_contains(__actual_stdout, {n}) {{ return Err(format!(\"step #{step_no} (Then stdout contains ...): stdout {{:?}} did not contain {{:?}}\", String::from_utf8_lossy(__actual_stdout), String::from_utf8_lossy({n}))); }}"
-            );
-        }
+        ThenStep::StdoutEq { .. }
+        | ThenStep::StdoutContains { .. }
+        | ThenStep::StderrEq { .. }
+        | ThenStep::StderrContains { .. } => emit_stream_then_step(out, step_no, t),
         ThenStep::DbEq { key, expected } => {
             let k = emit_str_expr(key);
             let e = emit_byte_slice_expr(expected);
@@ -395,6 +394,32 @@ fn emit_then_step(out: &mut String, step_no: usize, t: &ThenStep, call_counter: 
                 "        match __last_fault.as_deref() {{\n            Some(__actual) if __actual == {f} => {{ __fault_unsettled = false; }}\n            Some(__actual) => return Err(format!(\"step #{step_no} (Then fails with {{:?}}): got fault {{:?}}\", {f}, __actual)),\n            None => return Err(format!(\"step #{step_no} (Then fails with {{:?}}): invocation returned normally instead of failing\", {f})),\n        }}"
             );
         }
+    }
+}
+
+fn emit_stream_then_step(out: &mut String, step_no: usize, t: &ThenStep) {
+    let (stream, mark, op, target, contains) = match t {
+        ThenStep::StdoutEq { expected } => ("stdout", "__stdout_mark", "==", expected, false),
+        ThenStep::StdoutContains { needle } => {
+            ("stdout", "__stdout_mark", "contains", needle, true)
+        }
+        ThenStep::StderrEq { expected } => ("stderr", "__stderr_mark", "==", expected, false),
+        ThenStep::StderrContains { needle } => {
+            ("stderr", "__stderr_mark", "contains", needle, true)
+        }
+        _ => return,
+    };
+    let lit = emit_byte_slice_expr(target);
+    if contains {
+        let _ = writeln!(
+            out,
+            "        let __actual_{stream} = &__host.{stream}().as_bytes()[{mark}..];\n        if !__bytes_contains(__actual_{stream}, {lit}) {{ return Err(format!(\"step #{step_no} (Then {stream} {op} ...): {stream} {{:?}} did not contain {{:?}}\", String::from_utf8_lossy(__actual_{stream}), String::from_utf8_lossy({lit}))); }}"
+        );
+    } else {
+        let _ = writeln!(
+            out,
+            "        let __actual_{stream} = &__host.{stream}().as_bytes()[{mark}..];\n        if __actual_{stream} != {lit} {{ return Err(format!(\"step #{step_no} (Then {stream} {op} ...): got {{:?}}, expected {{:?}}\", String::from_utf8_lossy(__actual_{stream}), String::from_utf8_lossy({lit}))); }}"
+        );
     }
 }
 
