@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core `0.4` / Report `0.4` / Rust Profile `0.4` Conformance (`verifiedmark-core/0.4`, `verifiedmark-report/0.4`, `verifiedmark-rust/0.4`, `verifiedmark-ast/0.4`):**
+  - Added dedicated `proc` capability in `## Permissions` (interoperable with legacy Rust `process` alias) for `std::process` and `Command` confinement (`spec/directives.rs`, `spec/model.rs`, `manifest/compose.rs`).
+  - Added optional `stdin` and `stderr` support across inline example tables, `#### Case`, `#### Scenario:`, `SimHost`, and zero-dependency `LocalHostTrait` bridges (`sim.rs`, `runner/sim_runtime.rs`, `runner/examples.rs`, `runner/scenario_ast.rs`, `runner/scenario_then.rs`, `runner/codegen.rs`).
+  - Enforced Core `0.4` parse-time validation for `#### Case:` `returns` vs `returns.<field>` mutual exclusion and `after <param>[.<field>]` parameter lookup (`#95`), plus `#### Scenario:` `proc` call-count and inbound `http response status == <100..=599>` assertions (`#96`), while keeping strict `## Expect Failure` stage validation (`#97`).
+  - Accepted both `verifiedmark-report/0.4` (`verifiedmark-core/0.4`) and `verifiedmark-report/0.3` (`verifiedmark-core/0.3`) in cross-profile federation receipts (`spec/report.rs`, `manifest/attestation.rs`, `manifest/evidence_check.rs`).
+  - Updated CI to pin VerifiedMark `0.4` draft corpus (`e5325fec`) and run `check-shared-execution.py --probe-04 rust`.
+
 ## [0.7.0] - 2026-12-19
 
 ### Added

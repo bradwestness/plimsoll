@@ -29,16 +29,16 @@ plimsoll::spec_tests!("src/limits.rs.v.md", crate::limits);
 plimsoll::spec_tests!("src/smt/policy.rs.v.md", crate::smt::policy);
 
 /// Canonical VerifiedMark Core specification identifier.
-pub const CORE_ID: &str = "verifiedmark-core/0.3";
+pub const CORE_ID: &str = "verifiedmark-core/0.4";
 
 /// Canonical VerifiedMark Rust profile identifier.
-pub const PROFILE_ID: &str = "verifiedmark-rust/0.3";
+pub const PROFILE_ID: &str = "verifiedmark-rust/0.4";
 
 /// Canonical VerifiedMark report JSON schema version.
-pub const REPORT_SCHEMA_VERSION: &str = "verifiedmark-report/0.3";
+pub const REPORT_SCHEMA_VERSION: &str = "verifiedmark-report/0.4";
 
 /// Canonical VerifiedMark AST JSON schema version.
-pub const AST_SCHEMA_VERSION: &str = "verifiedmark-ast/0.3";
+pub const AST_SCHEMA_VERSION: &str = "verifiedmark-ast/0.4";
 
 /// Top-level error type for Plimsoll verification engine operations.
 #[derive(Debug, thiserror::Error)]

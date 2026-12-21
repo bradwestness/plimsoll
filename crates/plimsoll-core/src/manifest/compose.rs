@@ -172,6 +172,7 @@ pub fn canonicalize_capability(raw: &str) -> Vec<&'static str> {
         "http" => vec!["http"],
         "db" => vec!["db"],
         "net" => vec!["net"],
+        "proc" => vec!["proc"],
         "unsafe" => vec!["unsafe"],
         "env" => vec!["env"],
         "process" => vec!["process"],

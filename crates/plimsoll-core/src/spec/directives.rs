@@ -8,10 +8,10 @@ use crate::spec::model::{
 };
 use crate::spec::syntax::{is_safe_relative_path, is_valid_ident, unwrap_backticks};
 
-/// Canonical capability tokens defined by VerifiedMark Core `v0.2` §4.2 and Rust Profile `v0.2` §4.1.
+/// Canonical capability tokens defined by VerifiedMark Core `v0.4` §4.2 and Rust Profile `v0.4` §4.1.
 pub const CANONICAL_CAPABILITIES: &[&str] = &[
-    "pure", "alloc", "io", "clock", "rng", "async", "fs", "http", "db", "net", "unsafe", "env",
-    "process", "threads",
+    "pure", "alloc", "io", "clock", "rng", "async", "fs", "http", "db", "net", "proc", "unsafe",
+    "env", "process", "threads",
 ];
 
 /// Returns `true` if `cap` (case-insensitive) is a canonical `verifiedmark-rust/0.2` capability token.

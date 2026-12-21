@@ -219,8 +219,8 @@ fn verifies_ast_v02_shape_and_mcp_oracle_v02() {
     assert_eq!(resp["result"]["isError"], json!(false));
     let body: serde_json::Value =
         serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(body["schema_version"], json!("verifiedmark-ast/0.3"));
-    assert_eq!(body["profile"], json!("verifiedmark-rust/0.3"));
+    assert_eq!(body["schema_version"], json!("verifiedmark-ast/0.4"));
+    assert_eq!(body["profile"], json!("verifiedmark-rust/0.4"));
     assert_eq!(body["spec"]["implements"], json!([]));
     assert_eq!(body["spec"]["imports"], json!([]));
     assert_eq!(
@@ -267,7 +267,7 @@ fn verifies_ast_v02_shape_and_mcp_oracle_v02() {
     assert_eq!(guide["result"]["isError"], json!(false));
     let gbody: serde_json::Value =
         serde_json::from_str(guide["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(gbody["profile"], json!("verifiedmark-rust/0.3"));
+    assert_eq!(gbody["profile"], json!("verifiedmark-rust/0.4"));
     assert_eq!(gbody["topic"], json!("contracts"));
     assert!(gbody["markdown"].as_str().unwrap().contains("implies"));
 }

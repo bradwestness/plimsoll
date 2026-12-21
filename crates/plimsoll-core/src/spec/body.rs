@@ -4,7 +4,8 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runner::literals::expr_mentions_ident;
 use crate::spec::core03_syntax::{
-    parse_sequence_participants, parse_simulate_let, validate_scenario_then_clause,
+    parse_sequence_participants, parse_simulate_let, validate_case_binding_key,
+    validate_scenario_then_clause,
 };
 use crate::spec::model::{
     SpecCase, SpecContract, SpecContractKind, SpecExampleTable, SpecFunction, SpecScenario,
@@ -129,12 +130,13 @@ impl BodyState {
                     let key = unwrap_backticks(raw_k)
                         .unwrap_or_else(|| raw_k.trim())
                         .to_string();
-                    if func
-                        .cases
-                        .last()
-                        .is_some_and(|case| case.bindings.contains_key(&key))
-                    {
-                        return Some(format!("duplicate Case binding '{key}'"));
+                    if let Some(case) = func.cases.last() {
+                        if case.bindings.contains_key(&key) {
+                            return Some(format!("duplicate Case binding '{key}'"));
+                        }
+                        if let Err(err) = validate_case_binding_key(func, &case.bindings, &key) {
+                            return Some(err);
+                        }
                     }
                     let val = raw_v.trim();
                     if val.is_empty() {
@@ -151,7 +153,7 @@ impl BodyState {
                 if let Some(body) = stripped.strip_prefix("- ").map(str::trim) {
                     if body.starts_with("Fault ") {
                         return Some(
-                            "'- Fault' directive is not supported by verifiedmark-rust/0.3"
+                            "'- Fault' directive is not supported by verifiedmark-rust/0.4"
                                 .to_string(),
                         );
                     }
@@ -242,7 +244,7 @@ impl BodyState {
         }
         if body.starts_with("Fault ") {
             return Some(
-                "'- Fault' directive is not supported by verifiedmark-rust/0.3".to_string(),
+                "'- Fault' directive is not supported by verifiedmark-rust/0.4".to_string(),
             );
         }
         let Some(prop) = unwrap_backticks(body) else {

@@ -40,9 +40,9 @@ pub(crate) fn validate_receipt_evidence(
     if !ev.eligible {
         return Err("evidence is not eligible for federation trust (eligible != true)".into());
     }
-    if ev.core != CORE_ID {
+    if ev.core != CORE_ID && ev.core != "verifiedmark-core/0.3" {
         return Err(format!(
-            "evidence core '{}' does not match required '{CORE_ID}'",
+            "evidence core '{}' does not match required '{CORE_ID}' (or 'verifiedmark-core/0.3')",
             ev.core
         ));
     }

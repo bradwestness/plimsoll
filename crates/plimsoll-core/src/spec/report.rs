@@ -14,8 +14,11 @@ use crate::spec::evidence::{
 use crate::{PROFILE_ID, REPORT_SCHEMA_VERSION};
 
 /// Report schema versions accepted by [`VerifyReport::validate`] (`ORACLE.md` §1).
-pub const SUPPORTED_REPORT_SCHEMA_VERSIONS: &[&str] =
-    &["verifiedmark-report/0.2", "verifiedmark-report/0.3"];
+pub const SUPPORTED_REPORT_SCHEMA_VERSIONS: &[&str] = &[
+    "verifiedmark-report/0.2",
+    "verifiedmark-report/0.3",
+    "verifiedmark-report/0.4",
+];
 
 /// The 11 normative VerifiedMark Core `v0.3` verification pipeline stages (`SPEC.md` §12).
 pub const CANONICAL_STAGES: &[&str] = &[
@@ -398,7 +401,7 @@ impl VerifyReport {
             return Err(format!("invalid profile identifier '{}'", self.profile));
         }
         if self.schema_version == "verifiedmark-report/0.2" && self.evidence.is_some() {
-            return Err("'evidence' is only supported in verifiedmark-report/0.3".into());
+            return Err("'evidence' is only supported in verifiedmark-report/0.3 and later".into());
         }
         if !self.stage.is_empty() && self.stage != "ok" && !is_valid_diagnostic_stage(&self.stage) {
             return Err(format!("invalid top-level stage '{}'", self.stage));

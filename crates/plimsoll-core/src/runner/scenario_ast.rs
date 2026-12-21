@@ -91,6 +91,11 @@ pub enum GivenStep {
         /// Deterministic RNG seed.
         seed: u64,
     },
+    /// `stdin = <bytes>`
+    Stdin {
+        /// Scripted virtual stdin bytes.
+        input: Vec<u8>,
+    },
 }
 
 /// Parsed `- When` execution step.
@@ -141,6 +146,16 @@ pub enum ThenStep {
     /// `stdout contains <bytes>`
     StdoutContains {
         /// Expected substring/byte needle in stdout from the most recent `When` call.
+        needle: Vec<u8>,
+    },
+    /// `stderr == <bytes>`
+    StderrEq {
+        /// Exact expected UTF-8/byte stderr from the most recent `When` call.
+        expected: Vec<u8>,
+    },
+    /// `stderr contains <bytes>`
+    StderrContains {
+        /// Expected substring/byte needle in stderr from the most recent `When` call.
         needle: Vec<u8>,
     },
     /// `db["<key>"] == <bytes>`
@@ -385,6 +400,13 @@ pub(crate) fn parse_given(expr: &str) -> Result<GivenStep, String> {
             .parse()
             .map_err(|_| format!("invalid seed integer in '{expr}'"))?;
         return Ok(GivenStep::Seed { seed });
+    }
+    if let Some(rest) = expr.strip_prefix("stdin")
+        && let Some(rhs) = rest.trim_start().strip_prefix('=')
+    {
+        return Ok(GivenStep::Stdin {
+            input: parse_exact_bytes_literal(rhs)?,
+        });
     }
     Err(format!("unsupported Given clause '{expr}'"))
 }

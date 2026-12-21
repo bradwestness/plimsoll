@@ -96,13 +96,13 @@ fn report_emits_v03_evidence_and_respects_eligibility() {
     // Full verification -> eligible == true, checked_inputs includes .rs and _crate.rs.v.md.
     let rep = verify_paths(std::slice::from_ref(&spec), &opts_no_cache()).unwrap();
     assert!(rep.passed, "rep: {rep:?}");
-    assert_eq!(rep.schema_version, "verifiedmark-report/0.3");
-    assert_eq!(rep.profile, "verifiedmark-rust/0.3");
+    assert_eq!(rep.schema_version, "verifiedmark-report/0.4");
+    assert_eq!(rep.profile, "verifiedmark-rust/0.4");
     assert!(rep.validate().is_ok());
     let ev = rep.evidence.as_ref().expect("evidence[] present");
     assert_eq!(ev.len(), 1);
-    assert_eq!(ev[0].core, "verifiedmark-core/0.3");
-    assert_eq!(ev[0].profile, "verifiedmark-rust/0.3");
+    assert_eq!(ev[0].core, "verifiedmark-core/0.4");
+    assert_eq!(ev[0].profile, "verifiedmark-rust/0.4");
     assert!(ev[0].eligible);
     assert_eq!(ev[0].effective_policy.overflow, OverflowMode::Checked);
     assert_eq!(

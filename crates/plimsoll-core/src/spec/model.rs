@@ -60,7 +60,15 @@ impl SpecPermissions {
     /// Returns `true` if `cap` is permitted under this policy.
     pub fn allows(&self, cap: &str) -> bool {
         let low = cap.to_ascii_lowercase();
-        if self.denied.iter().any(|d| d == &low) {
+        let is_proc = low == "proc" || low == "process";
+        let matches = |token: &str| {
+            if is_proc {
+                token == "proc" || token == "process"
+            } else {
+                token == low
+            }
+        };
+        if self.denied.iter().any(|d| matches(d)) {
             return false;
         }
         // `unsafe` is always forbidden unless explicitly listed in allow/only!
@@ -69,7 +77,7 @@ impl SpecPermissions {
         }
         match self.mode {
             PermissionMode::Only | PermissionMode::Allow => {
-                self.capabilities.iter().any(|c| c == &low)
+                self.capabilities.iter().any(|c| matches(c))
             }
             PermissionMode::Deny | PermissionMode::Unspecified => true,
         }

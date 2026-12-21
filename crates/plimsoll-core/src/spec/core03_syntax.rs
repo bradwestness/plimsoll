@@ -3,7 +3,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runner::literals::parse_quoted_literal;
-use crate::spec::model::{SpecConstant, SpecFuzz, SpecSequenceParticipant, SpecSimulateBinding};
+use crate::spec::model::{
+    SpecConstant, SpecFunction, SpecFuzz, SpecSequenceParticipant, SpecSimulateBinding,
+};
 use crate::spec::syntax::{is_valid_ident, split_top_level_commas};
 
 const STANDARD_HTTP_METHODS: &[&str] =
@@ -115,17 +117,113 @@ pub fn parse_simulate_let(expr: &str, line: usize) -> Result<Option<SpecSimulate
     }))
 }
 
-/// Validates Core `v0.3` scenario `- Then` HTTP request-count (`#67`) and `fails with` (`#68`)
-/// clauses at parse time.
+/// Validates Core `v0.4` `#### Case:` binding keys (`SPEC.md` §8.2, `#95`):
+/// rejects mixing bare `returns` with `returns.<field>`, malformed field paths, and unknown
+/// `after <param>[.<field>]` parameter names at parse time.
+pub fn validate_case_binding_key(
+    func: &SpecFunction,
+    existing: &BTreeMap<String, String>,
+    key: &str,
+) -> Result<(), String> {
+    if key == "returns" {
+        if existing.keys().any(|k| k.starts_with("returns.")) {
+            return Err(
+                "cannot mix 'returns' and 'returns.<field>' in the same '#### Case:' block"
+                    .to_string(),
+            );
+        }
+        return Ok(());
+    }
+    if let Some(field_path) = key.strip_prefix("returns.") {
+        if existing.contains_key("returns") {
+            return Err(
+                "cannot mix 'returns' and 'returns.<field>' in the same '#### Case:' block"
+                    .to_string(),
+            );
+        }
+        if field_path.is_empty() || !field_path.split('.').all(is_valid_ident) {
+            return Err(format!(
+                "invalid field path '{key}' in '#### Case:' binding"
+            ));
+        }
+        return Ok(());
+    }
+    if let Some(rest) = key.strip_prefix("after ") {
+        let target = rest.trim();
+        let parts: Vec<&str> = target.split('.').collect();
+        if parts.is_empty() || !parts.iter().all(|p| is_valid_ident(p)) {
+            return Err(format!(
+                "invalid post-call assertion target '{key}' in '#### Case:' binding"
+            ));
+        }
+        let param_name = parts[0];
+        if !func.parameters.iter().any(|p| p.name == param_name) {
+            return Err(format!(
+                "unknown parameter '{param_name}' in '#### Case:' binding '{key}'"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Validates Core `v0.3`/`v0.4` scenario `- Then` HTTP request-count (`#67`), `fails with` (`#68`),
+/// `proc` call-count (`#96`), and inbound `http response status` (`#96`) clauses at parse time.
 pub fn validate_scenario_then_clause(expr: &str) -> Option<String> {
     let stripped = expr.trim();
     if stripped == "fails" || stripped.starts_with("fails ") || stripped.starts_with("fails\t") {
         return validate_fails_with(stripped).err();
     }
+    if let Some(rest) = stripped.strip_prefix("http response status ") {
+        return validate_http_response_status(stripped, rest).err();
+    }
+    if stripped.starts_with("proc ") && stripped.contains(" times") {
+        return validate_proc_called_count(stripped).err();
+    }
     if stripped.starts_with("http ") && stripped.contains(" times") {
         return validate_http_called_count(stripped).err();
     }
     None
+}
+
+fn validate_http_response_status(full: &str, rest: &str) -> Result<u16, String> {
+    let err = || {
+        format!(
+            "invalid HTTP response status assertion '{full}'; expected 'http response status == <100..=599>'"
+        )
+    };
+    let rhs = rest.trim_start().strip_prefix("==").ok_or_else(err)?.trim();
+    if rhs.is_empty() || !rhs.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(err());
+    }
+    let code: u16 = rhs.parse().map_err(|_| err())?;
+    if !(100..=599).contains(&code) {
+        return Err(err());
+    }
+    Ok(code)
+}
+
+fn validate_proc_called_count(stripped: &str) -> Result<usize, String> {
+    let err = || {
+        format!(
+            "malformed proc call-count assertion '{stripped}'; expected 'proc \"<cmd>\" ... was called <N> times [in last call]' with non-negative integer N"
+        )
+    };
+    let idx = stripped.find(" was called ").ok_or_else(err)?;
+    if idx < 5 {
+        return Err(err());
+    }
+    let tail = stripped[idx + " was called ".len()..].trim();
+    let count_tok = if let Some(prefix) = tail.strip_suffix(" times in last call") {
+        prefix.trim()
+    } else if let Some(prefix) = tail.strip_suffix(" times") {
+        prefix.trim()
+    } else {
+        return Err(err());
+    };
+    if count_tok.is_empty() || !count_tok.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(err());
+    }
+    count_tok.parse().map_err(|_| err())
 }
 
 /// Parses and validates `fails with "<fault>"` or `fails with '<fault>'` (`SPEC.md` §8.3, `#68`).
