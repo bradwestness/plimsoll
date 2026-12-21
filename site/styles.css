@@ -683,6 +683,53 @@ a:hover { text-decoration: underline; }
 }
 .callout-note p { margin: 0; }
 
+.video-chart .video-frame-wrap {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 6px;
+  overflow: hidden;
+  border: 1px solid var(--chart-border);
+  background: #0d1824;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.28);
+}
+
+.video-chart .video-frame-wrap iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.video-meta-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 16px;
+  margin-top: 14px;
+  font-size: 0.88rem;
+  color: var(--chart-muted);
+}
+
+.video-meta-bar a {
+  color: var(--chart-accent);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.video-meta-bar a:hover {
+  text-decoration: underline;
+}
+
+.video-meta-links {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 .footer {
   position: relative;
   z-index: 5;
