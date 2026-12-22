@@ -1,11 +1,13 @@
-//! Optional VerifiedMark Core `v0.2` completeness stages:
-//! Stage 10 (`coverage` — deterministic branch coverage) and
-//! Stage 11 (`mutation` — deterministic AST mutation completeness with SMT equivalence filtering).
+//! VerifiedMark Core `v0.5` non-vacuity and completeness stages:
+//! Stage 10 (`vacuity` — mandatory trivial-stub non-vacuity check),
+//! Stage 11 (`coverage` — optional deterministic branch coverage), and
+//! Stage 12 (`mutation` — optional deterministic AST mutation completeness).
 
 pub mod coverage;
 pub mod equivalence;
 pub mod mutate_ast;
 pub mod mutation;
+pub mod vacuity;
 
 use std::collections::BTreeSet;
 
@@ -16,6 +18,7 @@ use crate::spec::{CompletenessMetric, SpecDocument};
 
 pub use coverage::{BranchPoint, CoverageOutcome, run_coverage_stage};
 pub use mutation::{MutationOutcome, SurvivingMutant, run_mutation_stage};
+pub use vacuity::{VacuityOutcome, run_vacuity_stage};
 
 /// Derives an integer completeness percentage (`0..=100`) per `ORACLE.md` §1.3 #4:
 /// returns `100` when `total == 0`, otherwise `floor(count * 100 / total)`.

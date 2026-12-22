@@ -27,6 +27,7 @@ pub mod ops;
 pub(crate) mod pat_match;
 pub mod pattern;
 pub mod payload;
+pub mod permutation;
 pub mod policy;
 pub mod provision;
 pub(crate) mod quantifiers;

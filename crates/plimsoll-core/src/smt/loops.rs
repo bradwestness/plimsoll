@@ -308,6 +308,7 @@ fn lower_inductive_loop(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: ctx.from_depth,
+        contract_aux: std::cell::RefCell::default(),
     };
     child.push_scope();
     bind_iter_vars(&mut child, var_name, idx_kind, &i_sym, elem);
@@ -340,6 +341,9 @@ fn lower_inductive_loop(
     }
     ctx.extra_assumptions.append(&mut child.extra_assumptions);
     ctx.obligations.append(&mut child.obligations);
+    ctx.contract_aux
+        .borrow_mut()
+        .extend_from(&child.contract_aux.borrow());
 
     // 4. Watermark before exit assumptions (anti-circularity: false invariant cannot prove itself).
     ctx.call_assumption_starts

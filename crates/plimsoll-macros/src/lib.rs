@@ -1,4 +1,4 @@
-//! Procedural macro crate for **Plimsoll** (`verifiedmark-rust/0.3`).
+//! Procedural macro crate for **Plimsoll** (`verifiedmark-rust/0.5`).
 //!
 //! Compiles inline GFM example tables in `*.rs.v.md` specifications into native Rust
 //! `#[test]` functions via [`spec_tests!`].

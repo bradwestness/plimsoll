@@ -151,6 +151,9 @@ pub fn lower_verified_fn_call(
     // 4. Assume callee postconditions (`- When ... returns ...`, `- Returns ...`, and
     //    returned struct `## Invariants`), guarded by the active `ctx.path_cond`.
     assume_callee_postconditions(ctx, &callee, &callee_contract_ctx, &callee_vars, &ret_val)?;
+    ctx.contract_aux
+        .borrow_mut()
+        .extend_from(&callee_contract_ctx.contract_aux.borrow());
 
     Ok(Some(ret_val))
 }
@@ -186,6 +189,7 @@ fn make_callee_contract_ctx<'a>(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: parent_ctx.from_depth,
+        contract_aux: std::cell::RefCell::default(),
     }
 }
 

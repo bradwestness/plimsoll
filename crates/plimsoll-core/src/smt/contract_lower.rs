@@ -1,6 +1,53 @@
 //! Lowering of VerifiedMark [`ContractExpr`] expressions into [`SmtVal`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Auxiliary SMT-LIB2 declarations and sound axioms generated while lowering contract
+/// quantifiers (`count`, `permutation`).
+#[derive(Debug, Default)]
+pub struct ContractAux {
+    /// Ordered helper declarations (`define-fun`, `define-fun-rec`).
+    pub decls: Vec<String>,
+    /// Deduplication set for shared declarations (e.g. `__plimsoll_seq_count_*`).
+    pub declared_names: BTreeSet<String>,
+    /// Sound mathematical axioms paired with recursive `count` helpers.
+    pub assumptions: Vec<String>,
+    /// Globally unique counter across all contract lowering calls on a `LowerCtx`.
+    pub quant_counter: usize,
+}
+
+impl ContractAux {
+    /// Registers a named declaration at most once.
+    pub fn push_unique_decl(&mut self, key: &str, decl: String) {
+        if self.declared_names.insert(key.to_string()) {
+            self.decls.push(decl);
+        }
+    }
+
+    /// Allocates a fresh quantifier/helper identifier.
+    pub fn next_id(&mut self) -> usize {
+        let id = self.quant_counter;
+        self.quant_counter += 1;
+        id
+    }
+
+    /// Merges declarations and assumptions from a child `LowerCtx` into `self`.
+    pub fn extend_from(&mut self, other: &Self) {
+        for d in &other.decls {
+            if !self.decls.contains(d) {
+                self.decls.push(d.clone());
+            }
+        }
+        self.declared_names
+            .extend(other.declared_names.iter().cloned());
+        for a in &other.assumptions {
+            if !self.assumptions.contains(a) {
+                self.assumptions.push(a.clone());
+            }
+        }
+        self.quant_counter = self.quant_counter.max(other.quant_counter);
+    }
+}
 
 use crate::smt::contract_calls::lower_contract_call;
 use crate::smt::expr::{BinOp, ContractExpr, UnaryOp};
@@ -24,7 +71,7 @@ pub fn lower_contract(
         ctx,
         guard: guard.to_string(),
         obligations,
-        quant_counter: 0,
+        bound_vars: Vec::new(),
     };
     scope.lower(expr, env, expected)
 }
@@ -33,7 +80,7 @@ pub(crate) struct ContractScope<'a, 'b> {
     pub(crate) ctx: &'a LowerCtx<'a>,
     pub(crate) guard: String,
     pub(crate) obligations: &'b mut Vec<(String, String)>,
-    pub(crate) quant_counter: usize,
+    pub(crate) bound_vars: Vec<(String, String)>,
 }
 
 impl ContractScope<'_, '_> {

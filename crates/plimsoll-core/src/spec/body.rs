@@ -4,12 +4,13 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::runner::literals::expr_mentions_ident;
 use crate::spec::core03_syntax::{
-    parse_sequence_participants, parse_simulate_let, validate_case_binding_key,
+    parse_sequence_participants, parse_simulate_line, validate_case_binding_key,
     validate_scenario_then_clause,
 };
+use crate::spec::core05_syntax::apply_unchecked_bullet;
 use crate::spec::model::{
     SpecCase, SpecContract, SpecContractKind, SpecExampleTable, SpecFunction, SpecScenario,
-    SpecScenarioStep, SpecSequence, SpecSimulateItem, SpecStateMachine,
+    SpecScenarioStep, SpecSequence, SpecStateMachine,
 };
 use crate::spec::syntax::{
     is_table_separator, parse_fuzz_heading, parse_simulate_heading, split_table_row,
@@ -153,7 +154,7 @@ impl BodyState {
                 if let Some(body) = stripped.strip_prefix("- ").map(str::trim) {
                     if body.starts_with("Fault ") {
                         return Some(
-                            "'- Fault' directive is not supported by verifiedmark-rust/0.4"
+                            "'- Fault' directive is not supported by verifiedmark-rust/0.5"
                                 .to_string(),
                         );
                     }
@@ -198,76 +199,25 @@ impl BodyState {
                 }
                 None
             }
-            "simulate" => Self::parse_simulate_line(func, stripped, line_no),
+            "simulate" => parse_simulate_line(func, stripped, line_no),
             _ if stripped.starts_with('|') => self.parse_table_line(func, stripped),
             _ if stripped.starts_with("- ") => {
-                match parse_contract_bullet(stripped[2..].trim(), line_no) {
-                    Ok(Some(contract)) => func.contracts.push(contract),
-                    Ok(None) => {}
-                    Err(msg) => return Some(msg),
+                let bullet = stripped[2..].trim();
+                match apply_unchecked_bullet(func, bullet) {
+                    Ok(true) => None,
+                    Err(msg) => Some(msg),
+                    Ok(false) => match parse_contract_bullet(bullet, line_no) {
+                        Ok(Some(c)) => {
+                            func.contracts.push(c);
+                            None
+                        }
+                        Ok(None) => None,
+                        Err(msg) => Some(msg),
+                    },
                 }
-                None
             }
             _ => None,
         }
-    }
-
-    fn parse_simulate_line(
-        func: &mut SpecFunction,
-        stripped: &str,
-        line_no: usize,
-    ) -> Option<String> {
-        let body = stripped.strip_prefix("- ").map(str::trim)?;
-        let sim = func.simulate.last_mut()?;
-        if let Some(rest) = body.strip_prefix("Given ") {
-            if !sim.properties.is_empty() || !sim.bindings.is_empty() {
-                return Some(
-                    "Simulate '- Given' directives must appear before bindings and property bullets"
-                        .to_string(),
-                );
-            }
-            let Some(expr) = unwrap_backticks(rest) else {
-                return Some("Simulate '- Given' directive must be backtick-delimited".to_string());
-            };
-            let trimmed = expr.trim();
-            if trimmed
-                .strip_prefix("seed")
-                .is_some_and(|after| after.trim_start().starts_with('='))
-            {
-                return Some(
-                    "Simulate '- Given' must not declare 'seed = ...'; seed range is controlled by the Simulate header"
-                        .to_string(),
-                );
-            }
-            sim.given.push(expr.to_string());
-            return None;
-        }
-        if body.starts_with("Fault ") {
-            return Some(
-                "'- Fault' directive is not supported by verifiedmark-rust/0.4".to_string(),
-            );
-        }
-        let Some(prop) = unwrap_backticks(body) else {
-            return Some("Simulate property bullet must be backtick-delimited".to_string());
-        };
-        match parse_simulate_let(prop, line_no) {
-            Ok(Some(binding)) => {
-                if sim.bindings.iter().any(|b| b.name == binding.name) {
-                    return Some(format!(
-                        "duplicate Simulate 'let' binding '{}'",
-                        binding.name
-                    ));
-                }
-                sim.bindings.push(binding.clone());
-                sim.items.push(SpecSimulateItem::Binding(binding));
-            }
-            Ok(None) => {
-                sim.properties.push(prop.to_string());
-                sim.items.push(SpecSimulateItem::Property(prop.to_string()));
-            }
-            Err(msg) => return Some(msg),
-        }
-        None
     }
 
     fn parse_table_line(&mut self, func: &mut SpecFunction, stripped: &str) -> Option<String> {

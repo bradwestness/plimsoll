@@ -5,8 +5,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::runner::literals::parse_quoted_literal;
 use crate::spec::model::{
     SpecConstant, SpecFunction, SpecFuzz, SpecSequenceParticipant, SpecSimulateBinding,
+    SpecSimulateItem,
 };
-use crate::spec::syntax::{is_valid_ident, split_top_level_commas};
+use crate::spec::syntax::{is_valid_ident, split_top_level_commas, unwrap_backticks};
 
 const STANDARD_HTTP_METHODS: &[&str] =
     &["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
@@ -115,6 +116,63 @@ pub fn parse_simulate_let(expr: &str, line: usize) -> Result<Option<SpecSimulate
         expression: rhs.to_string(),
         line,
     }))
+}
+
+/// Parses a single bullet line inside a `#### Simulate` subsection (`SPEC.md` §8.5).
+pub fn parse_simulate_line(
+    func: &mut SpecFunction,
+    stripped: &str,
+    line_no: usize,
+) -> Option<String> {
+    let body = stripped.strip_prefix("- ").map(str::trim)?;
+    let sim = func.simulate.last_mut()?;
+    if let Some(rest) = body.strip_prefix("Given ") {
+        if !sim.properties.is_empty() || !sim.bindings.is_empty() {
+            return Some(
+                "Simulate '- Given' directives must appear before bindings and property bullets"
+                    .to_string(),
+            );
+        }
+        let Some(expr) = unwrap_backticks(rest) else {
+            return Some("Simulate '- Given' directive must be backtick-delimited".to_string());
+        };
+        let trimmed = expr.trim();
+        if trimmed
+            .strip_prefix("seed")
+            .is_some_and(|after| after.trim_start().starts_with('='))
+        {
+            return Some(
+                "Simulate '- Given' must not declare 'seed = ...'; seed range is controlled by the Simulate header"
+                    .to_string(),
+            );
+        }
+        sim.given.push(expr.to_string());
+        return None;
+    }
+    if body.starts_with("Fault ") {
+        return Some("'- Fault' directive is not supported by verifiedmark-rust/0.5".to_string());
+    }
+    let Some(prop) = unwrap_backticks(body) else {
+        return Some("Simulate property bullet must be backtick-delimited".to_string());
+    };
+    match parse_simulate_let(prop, line_no) {
+        Ok(Some(binding)) => {
+            if sim.bindings.iter().any(|b| b.name == binding.name) {
+                return Some(format!(
+                    "duplicate Simulate 'let' binding '{}'",
+                    binding.name
+                ));
+            }
+            sim.bindings.push(binding.clone());
+            sim.items.push(SpecSimulateItem::Binding(binding));
+        }
+        Ok(None) => {
+            sim.properties.push(prop.to_string());
+            sim.items.push(SpecSimulateItem::Property(prop.to_string()));
+        }
+        Err(msg) => return Some(msg),
+    }
+    None
 }
 
 /// Validates Core `v0.4` `#### Case:` binding keys (`SPEC.md` §8.2, `#95`):

@@ -22,6 +22,16 @@ pub(crate) fn print_human_report(report: &VerifyReport) {
                 report.summary.simulations_run
             );
         }
+        if let Some(stubs) = report.summary.stub_checks {
+            let _ = write!(extras, ", {}/{} stub check(s)", stubs.count, stubs.total);
+        }
+        if report.summary.unchecked_exports > 0 {
+            let _ = write!(
+                extras,
+                ", {} unchecked export(s)",
+                report.summary.unchecked_exports
+            );
+        }
         if let Some(cov) = report.summary.branch_coverage {
             let pct = completeness_pct(cov);
             let _ = write!(

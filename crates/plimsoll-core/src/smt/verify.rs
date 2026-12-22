@@ -195,6 +195,7 @@ fn verify_function_at_width(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: 0,
+        contract_aux: std::cell::RefCell::default(),
     };
 
     // Validate every `## Invariants` type exists in the Rust module (fail-closed per Core §5.3).
@@ -279,11 +280,18 @@ fn verify_function_at_width(
     }
 
     let mut pre_cache_hits = 0usize;
+    let pre_decls: Vec<String> = decls
+        .iter()
+        .chain(ctx.contract_aux.borrow().decls.iter())
+        .cloned()
+        .collect();
+    let mut pre_assumptions = assumptions.clone();
+    pre_assumptions.extend(ctx.contract_aux.borrow().assumptions.iter().cloned());
     for (smt, pre_obls) in deferred_assumptions {
         let pre_outcome = discharge_obligations(
             &pre_obls,
-            &decls,
-            &assumptions,
+            &pre_decls,
+            &pre_assumptions,
             &enum_var_types,
             spec_fn,
             spec_path,
@@ -297,7 +305,8 @@ fn verify_function_at_width(
                 diagnostics: pre_outcome.diagnostics,
             });
         }
-        assumptions.push(smt);
+        assumptions.push(smt.clone());
+        pre_assumptions.push(smt);
     }
 
     // Lower the Rust implementation body and fold early returns + post-state mutations.
@@ -416,6 +425,11 @@ fn verify_function_at_width(
     }
 
     decls.extend(ctx.extra_decls.iter().cloned());
+    {
+        let aux = ctx.contract_aux.borrow();
+        decls.extend(aux.decls.iter().cloned());
+        assumptions.extend(aux.assumptions.iter().cloned());
+    }
     let mut outcome = discharge_watermarked_obligations(
         &ctx,
         &decls,

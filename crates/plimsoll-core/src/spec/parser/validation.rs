@@ -1,7 +1,10 @@
 //! Document-wide invariants that apply after parsing all sections.
 
 use super::SpecParser;
-use crate::spec::{DocumentKind, body::BodyState, core03_syntax::fuzz_has_distinct_endpoints};
+use crate::spec::{
+    DocumentKind, body::BodyState, core03_syntax::fuzz_has_distinct_endpoints,
+    core05_syntax::validate_core05_document,
+};
 
 impl SpecParser {
     pub(super) fn finalize(&mut self) {
@@ -58,6 +61,17 @@ impl SpecParser {
         }
         for (msg, line, name) in BodyState::validate_functions(&self.functions) {
             self.err(msg, Some(line), Some(&name));
+        }
+        let core05_errs = validate_core05_document(
+            self.doc_kind,
+            &self.functions,
+            &self.invariants,
+            &self.state_machines,
+            &self.sequences,
+            &self.constants,
+        );
+        for (msg, line, target) in core05_errs {
+            self.err(msg, Some(line), target.as_deref());
         }
     }
 }

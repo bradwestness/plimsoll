@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **VerifiedMark Core `0.5` / Report `0.5` / AST `0.5` / Rust Profile `0.5` Conformance (`verifiedmark-core/0.5`, `verifiedmark-report/0.5`, `verifiedmark-ast/0.5`, `verifiedmark-rust/0.5`):**
+  - Added `- Unchecked: \`<reason>\`` directive on `## Behavior` exports (rejecting empty, un-backticked, duplicate, or `## Interface`/`## Tests` usages at `parse`, serializing `unchecked_reason` in AST JSON, and reporting `summary.unchecked_exports`).
+  - Enforced Core `0.5` §6.1 no-silent-prose (every `## Behavior` export requires a postcondition, executable check/diagram, or `- Unchecked: \`<reason>\``) and §6.5 balanced concrete-example-only `bool` coverage (both `true` and `false` required at `parse`).
+  - Added parse-time arity/binder validation and Z3 SMT-LIB2 lowering for Core `0.5` §6.3 `exists(i, lo, hi, body)`, `count(i, lo, hi, body)`, and `permutation(a, b)` alongside `forall` (quantifier-free expansion for static fixed arrays, `define-fun-rec` + sound axioms for symbolic slices, fail-closed in `Overflow: bv`).
+  - Added Core `0.5` §12 Full-Count Verification Invariant checks across SMT obligation discharge and Stage 8/9 execution harnesses, plus mandatory **Stage 10 `vacuity`** trivial-stub non-vacuity checking (`true`/`false` for `bool`, `0` for integer types, `""` for `string`/`bytes`), emitting `stage: "vacuity"` with `witness: { kind: "vacuity", actual }` on surviving stubs, `summary.stub_checks: { count, total }`, and `## Expect Failure` `- Stage: \`vacuity\`` support.
+  - Preserved backward-compatible federation receipt ingestion across `verifiedmark-report/0.3`, `0.4`, and `0.5` (`verifiedmark-core/0.3`, `0.4`, `0.5`) and `VerifyReport::validate()` support across `0.2`–`0.5`.
+  - Tightened `examples/harbor/crates/harbor-core/src/policies.rs.v.md` (`PercentDiscount::discount_for`) so all workspace examples pass Stage 10 `vacuity`, and enabled `check-shared-execution.py --probe-05 rust` in CI.
+
 ## [0.8.0] - 2026-12-21
 
 ### Added

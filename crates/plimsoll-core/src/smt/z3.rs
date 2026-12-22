@@ -249,6 +249,7 @@ pub(crate) fn discharge_obligations(
     z3_cfg: &Z3Config,
 ) -> Result<crate::smt::verify::ProofOutcome, PlimsollError> {
     let mut cache_hits = 0usize;
+    let mut proved_count = 0usize;
     let mut diagnostics = Vec::new();
     let derived = crate::smt::slices::ascii_predicate_implications(assumptions);
     for (label, goal) in obligations {
@@ -268,6 +269,7 @@ pub(crate) fn discharge_obligations(
 
         match run_smt(&script, z3_cfg)? {
             Z3Verdict::Proved { cached } => {
+                proved_count += 1;
                 if cached {
                     cache_hits += 1;
                 }
@@ -308,7 +310,7 @@ pub(crate) fn discharge_obligations(
     }
 
     Ok(crate::smt::verify::ProofOutcome {
-        proved: diagnostics.is_empty(),
+        proved: diagnostics.is_empty() && proved_count == obligations.len(),
         cache_hits,
         diagnostics,
     })

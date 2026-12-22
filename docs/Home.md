@@ -1,6 +1,6 @@
 # Plimsoll Documentation
 
-Welcome to the **Plimsoll** (`v0.8.0`) Wiki—the Rust toolchain implementing frozen [VerifiedMark Core `0.4`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) (`verifiedmark-core/0.4`, VerifiedMark `v0.4.0`) and the canonical [Rust Profile (`verifiedmark-rust/0.4`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
+Welcome to the **Plimsoll** Wiki—the Rust toolchain implementing [VerifiedMark Core `0.5`](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) (`verifiedmark-core/0.5`) and the canonical [Rust Profile (`verifiedmark-rust/0.5`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md).
 
 ## Packages & Releases
 
@@ -13,9 +13,9 @@ Welcome to the **Plimsoll** (`v0.8.0`) Wiki—the Rust toolchain implementing fr
 - [[Spec Format (`*.rs.v.md`)|Spec-Format]] — Rust profile types, capabilities, panic-freedom, checked/wrapping/bit-vector ops, hardened FSMs, `## Tests`, `## Sequence`, `## Topology`, and `## Imports` receipts.
 - [[Example Apps|Examples]] — Runnable examples for bit-vector proofs, inductive slice scans, and stateful service scenarios.
 - [[Z3 Setup & Auto-Provisioning|Z3-Setup]] — Zero-config pinned Z3 binary provisioning, SHA-256 verification, and offline controls.
-- [Conformance Matrix (`CONFORMANCE.md`)](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) — Core `0.4` and Rust Profile `0.3` coverage against frozen VerifiedMark `v0.4.0`.
+- [Conformance Matrix (`CONFORMANCE.md`)](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) — Core `0.5` and Rust Profile `0.5` coverage.
 - [VerifiedMark Core Specification](https://github.com/bradwestness/verifiedmark/blob/main/SPEC.md) — Language-agnostic core grammar and verification pipeline.
-- [Canonical Rust Profile (`profiles/rust.md`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md) — Normative `verifiedmark-rust/0.4` profile rules.
+- [Canonical Rust Profile (`profiles/rust.md`)](https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md) — Normative `verifiedmark-rust/0.5` profile rules.
 - [Changelog](https://github.com/bradwestness/plimsoll/blob/main/CHANGELOG.md) & [Roadmap](https://github.com/bradwestness/plimsoll/blob/main/ROADMAP.md) — Release history and upcoming milestones.
 
 ## VerifiedMark Ecosystem

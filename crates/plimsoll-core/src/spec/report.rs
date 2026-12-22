@@ -1,4 +1,4 @@
-//! Canonical `verifiedmark-report/0.3` report, diagnostic, witness, and validation types.
+//! Canonical `verifiedmark-report/0.5` report, diagnostic, witness, and validation types.
 
 use std::collections::BTreeMap;
 
@@ -18,9 +18,10 @@ pub const SUPPORTED_REPORT_SCHEMA_VERSIONS: &[&str] = &[
     "verifiedmark-report/0.2",
     "verifiedmark-report/0.3",
     "verifiedmark-report/0.4",
+    "verifiedmark-report/0.5",
 ];
 
-/// The 11 normative VerifiedMark Core `v0.3` verification pipeline stages (`SPEC.md` §12).
+/// The 12 normative VerifiedMark Core `v0.5` verification pipeline stages (`SPEC.md` §12).
 pub const CANONICAL_STAGES: &[&str] = &[
     "parse",
     "dependencies",
@@ -31,6 +32,7 @@ pub const CANONICAL_STAGES: &[&str] = &[
     "budget",
     "scenario",
     "simulate",
+    "vacuity",
     "coverage",
     "mutation",
 ];
@@ -38,17 +40,17 @@ pub const CANONICAL_STAGES: &[&str] = &[
 /// Diagnostic code marking an inconclusive solver or runner outcome (`SPEC.md` §11.2).
 pub const INCONCLUSIVE_CODE: &str = "inconclusive";
 
-/// Valid `witness.kind` discriminators in `verify-report.v0.2.schema.json`.
+/// Valid `witness.kind` discriminators in `verify-report.v0.5.schema.json`.
 pub const VALID_WITNESS_KINDS: &[&str] = &[
-    "smt", "example", "fuzz", "fsm", "scenario", "simulate", "coverage", "mutation",
+    "smt", "example", "fuzz", "fsm", "scenario", "simulate", "vacuity", "coverage", "mutation",
 ];
 
-/// Returns `true` if `stage` is one of the 11 canonical VerifiedMark Core `v0.2` pipeline stages.
+/// Returns `true` if `stage` is one of the 12 canonical VerifiedMark Core `v0.5` pipeline stages.
 pub fn is_canonical_stage(stage: &str) -> bool {
     CANONICAL_STAGES.contains(&stage)
 }
 
-/// Returns `true` if `stage` is valid on a diagnostic (11 canonical stages plus `"tool"`).
+/// Returns `true` if `stage` is valid on a diagnostic (12 canonical stages plus `"tool"`).
 pub fn is_valid_diagnostic_stage(stage: &str) -> bool {
     is_canonical_stage(stage) || stage == "tool"
 }
@@ -293,7 +295,7 @@ impl Diagnostic {
     }
 }
 
-/// Summary counters included in `verifiedmark-report/0.2`.
+/// Summary counters included in `verifiedmark-report/0.5`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct VerifySummary {
@@ -311,6 +313,12 @@ pub struct VerifySummary {
     pub fuzz_runs: usize,
     /// Number of `#### Simulate` seeds executed and passed.
     pub simulations_run: usize,
+    /// Count of `## Behavior` exports opted out via `- Unchecked: <reason>` (`SPEC.md` §6.1).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unchecked_exports: usize,
+    /// Trivial-stub vacuity refutation ratio (`SPEC.md` §6.5, Stage 10 `vacuity`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stub_checks: Option<CompletenessMetric>,
     /// Optional deterministic branch coverage ratio.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub branch_coverage: Option<CompletenessMetric>,
@@ -319,7 +327,12 @@ pub struct VerifySummary {
     pub mutation_completeness: Option<CompletenessMetric>,
 }
 
-/// Canonical `verifiedmark-report/0.3` verification report.
+#[allow(clippy::trivially_copy_pass_by_ref)]
+const fn is_zero(n: &usize) -> bool {
+    *n == 0
+}
+
+/// Canonical `verifiedmark-report/0.5` verification report.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct VerifyReport {
@@ -420,6 +433,14 @@ impl VerifyReport {
             return Err(
                 "passing report (passed == true) must not contain error diagnostics".into(),
             );
+        }
+        if let Some(m) = self.summary.stub_checks
+            && m.count > m.total
+        {
+            return Err(format!(
+                "stub_checks count ({}) exceeds total ({})",
+                m.count, m.total
+            ));
         }
         if let Some(m) = self.summary.branch_coverage
             && m.count > m.total

@@ -66,11 +66,13 @@ fn write_trait_policy_fixtures(root: &Path) {
 ### `PctPolicy::discount(&self, subtotal: u64) -> u64`
 
 - Given `subtotal <= 100000`
+- When `self.pct == 10 and subtotal == 1000`, returns `result == 100`
 - Returns `result <= subtotal`
 
 ### `ZeroPolicy::discount(&self, subtotal: u64) -> u64`
 
-- Returns `result == 0`
+- When `subtotal == 0`, returns `result == 0`
+- When `subtotal >= 1`, returns `result == 1`
 ",
     )
     .unwrap();
@@ -94,8 +96,8 @@ impl Policy for PctPolicy {
 pub struct ZeroPolicy;
 
 impl Policy for ZeroPolicy {
-    fn discount(&self, _subtotal: u64) -> u64 {
-        0
+    fn discount(&self, subtotal: u64) -> u64 {
+        if subtotal >= 1 { 1 } else { 0 }
     }
 }
 ",
@@ -156,6 +158,7 @@ fn trait_binding_and_h1_title_module_binding_both_prove_behavioral_subtyping() {
 ### `clamp_fee(amount: u64) -> u64`
 
 - Returns `result <= 250`
+- When `amount <= 250`, returns `result == amount`
 ",
     )
     .unwrap();
@@ -411,7 +414,7 @@ fn rejects_unbound_interface_dependency_and_allows_modular_call_when_bound() {
     .unwrap();
     std::fs::write(
         dir.path().join("src/cap_impl.rs.v.md"),
-        "# t/cap_impl\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `cap(x: u64) -> u64`\n\n- Given `x <= 1000`\n- Returns `result <= x`\n",
+        "# t/cap_impl\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `cap(x: u64) -> u64`\n\n- Given `x <= 1000`\n- Returns `result <= x`\n- When `x == 10`, returns `result == 5`\n",
     )
     .unwrap();
     std::fs::write(
@@ -421,12 +424,12 @@ fn rejects_unbound_interface_dependency_and_allows_modular_call_when_bound() {
     .unwrap();
     std::fs::write(
         dir.path().join("src/consumer.rs.v.md"),
-        "# t/consumer\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `remainder(x: u64) -> u64`\n\n- Given `x <= 1000`\n- Returns `result <= 1000`\n",
+        "# t/consumer\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `remainder(x: u64) -> u64`\n\n- Given `x <= 1000`\n- Returns `1 <= result <= 1001`\n",
     )
     .unwrap();
     std::fs::write(
         dir.path().join("src/consumer.rs"),
-        "use crate::cap_iface::cap;\npub fn remainder(x: u64) -> u64 { x - cap(x) }\n",
+        "use crate::cap_iface::cap;\npub fn remainder(x: u64) -> u64 { x - cap(x) + 1 }\n",
     )
     .unwrap();
 

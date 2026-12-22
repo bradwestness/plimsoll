@@ -49,7 +49,7 @@ pub struct MutationOutcome {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-enum ConcreteOutcome {
+pub(crate) enum ConcreteOutcome {
     Killed,
     Survived,
     Stillborn,
@@ -295,7 +295,7 @@ fn is_smt_proved_fn(
     !(fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty())
 }
 
-fn run_concrete_against_mutant(
+pub(crate) fn run_concrete_against_mutant(
     spec: &SpecDocument,
     module: &ParsedModule,
     mut_syn_file: &syn::File,

@@ -32,4 +32,5 @@ Applies a percentage discount bounded by the `PercentDiscount` invariant (`pct <
 
 - Given `subtotal_cents <= MAX_ORDER_CENTS`
 - When `self.pct == 0`, returns `result == 0`
+- When `self.pct == 10 and subtotal_cents == 1000`, returns `result == 100`
 - Returns `result <= subtotal_cents`

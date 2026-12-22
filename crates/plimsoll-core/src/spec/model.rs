@@ -1,4 +1,4 @@
-//! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.3`).
+//! Data structures representing parsed `*.rs.v.md` specifications (`verifiedmark-ast/0.5`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -341,6 +341,9 @@ pub struct SpecFunction {
     pub return_type: String,
     /// 1-based line number of the `###` heading.
     pub line: usize,
+    /// Explicit `- Unchecked: <reason>` opt-out justification (`SPEC.md` §6.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unchecked_reason: Option<String>,
     /// BDD contracts.
     pub contracts: Vec<SpecContract>,
     /// Optional inline GFM example table.

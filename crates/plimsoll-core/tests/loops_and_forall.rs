@@ -69,6 +69,7 @@ fn proves_unrolled_fixed_array_loops_and_forall_expansion() {
 ### `const_len_sum(xs: &[u32; N]) -> u32`
 
 - Given `forall(i, 0, 3, load(xs, i) <= 100)`
+- Returns `result == load(xs, 0) + load(xs, 1) + load(xs, 2)`
 - Returns `result <= 300`
 
 ### `array_literal_check() -> u64`
@@ -230,6 +231,10 @@ fn proves_inductive_slice_loops_and_forall() {
 - Given `forall(i, 0, len(xs), load(xs, i) <= 100)`
 - Returns `result <= len(xs) * 100`
 
+| xs | returns |
+| --- | --- |
+| &[1, 2] | 3 |
+
 ### `count_inclusive(n: u64) -> u64`
 
 - Given `n <= 10000`
@@ -345,14 +350,14 @@ fn proves_nested_forall_without_variable_capture() {
 
 ## Behavior
 
-### `check(xs: &[u64]) -> bool`
+### `check(xs: &[u64]) -> u64`
 
 - Given `forall(i, 0, len(xs), load(xs, i) >= 10)`
-- Returns `forall(i, 0, len(xs), forall(i, 0, len(xs), load(xs, i) >= 10))`
+- Returns `result == 1 and forall(i, 0, len(xs), forall(i, 0, len(xs), load(xs, i) >= 10))`
 ";
     let imp = r"
-pub fn check(_xs: &[u64]) -> bool {
-    true
+pub fn check(_xs: &[u64]) -> u64 {
+    1
 }
 ";
     let report = run_pair(spec, imp);
@@ -562,6 +567,7 @@ fn rejects_unsupported_loop_constructs_and_bv_forall() {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn proves_slice_and_array_iterator_desugaring() {
     let spec = r"
 # test/slice_iter
@@ -583,6 +589,7 @@ fn proves_slice_and_array_iterator_desugaring() {
 ### `sum_iter_deref(items: &[u64; 4]) -> u64`
 
 - Given `forall(i, 0, 4, load(items, i) <= 1000)`
+- Returns `result == load(items, 0) + load(items, 1) + load(items, 2) + load(items, 3)`
 - Returns `result <= 4000`
 
 ### `first_zero_enum(items: &[u64; 4]) -> usize`
@@ -600,6 +607,10 @@ fn proves_slice_and_array_iterator_desugaring() {
 - Given `len(xs) <= 1000`
 - Given `forall(i, 0, len(xs), load(xs, i) <= 100)`
 - Returns `result <= len(xs) * 100`
+
+| xs | returns |
+| --- | --- |
+| &[1, 2] | 3 |
 
 ### `all_digits_ghost_index(buf: &[u8]) -> bool`
 

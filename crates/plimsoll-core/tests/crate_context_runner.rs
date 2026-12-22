@@ -80,8 +80,8 @@ pub fn cap(raw: u8) -> u8 {
     policy::cap(raw)
 }
 
-pub fn stable_source() -> bool {
-    file!() == "station/code/logs/record.rs" && crate::COLUMN == 42
+pub fn stable_source() -> u8 {
+    u8::from(file!() == "station/code/logs/record.rs" && crate::COLUMN == 42)
 }
 "#,
     );
@@ -111,10 +111,10 @@ pub fn stable_source() -> bool {
 #### Fuzz (8 runs, `raw`: int(0..=255))
 - `result == raw.min(3)`
 
-### `stable_source() -> bool`
+### `stable_source() -> u8`
 
 #### Fuzz (1 runs)
-- `result == true`
+- `result == 1`
 "#,
     );
 
@@ -260,7 +260,7 @@ fn checks_capabilities_in_the_sibling_before_executing_it() {
     write(
         root,
         "src/meter.rs",
-        "pub fn value() -> bool { matches!(crate::policy::value(), true) }\n",
+        "pub fn value() -> u8 { u8::from(crate::policy::value()) }\n",
     );
     write(
         root,
@@ -277,10 +277,10 @@ fn checks_capabilities_in_the_sibling_before_executing_it() {
 
 ## Behavior
 
-### `value() -> bool`
+### `value() -> u8`
 
 #### Fuzz (1 runs)
-- `result or not result`
+- `result == 1`
 ",
     );
     let report = verify(root, "src/meter.rs.v.md");
@@ -293,7 +293,7 @@ fn checks_capabilities_in_the_sibling_before_executing_it() {
             .any(|diag| diag.message.contains("policy.rs") && diag.message.contains("env"))
     );
 
-    write(root, "src/meter.rs", "pub fn value() -> bool { true }\n");
+    write(root, "src/meter.rs", "pub fn value() -> u8 { 1 }\n");
     let report = verify(root, "src/meter.rs.v.md");
     assert!(report.passed, "{:?}", report.diagnostics);
 }

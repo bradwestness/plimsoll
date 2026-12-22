@@ -219,8 +219,8 @@ fn verifies_ast_v02_shape_and_mcp_oracle_v02() {
     assert_eq!(resp["result"]["isError"], json!(false));
     let body: serde_json::Value =
         serde_json::from_str(resp["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(body["schema_version"], json!("verifiedmark-ast/0.4"));
-    assert_eq!(body["profile"], json!("verifiedmark-rust/0.4"));
+    assert_eq!(body["schema_version"], json!("verifiedmark-ast/0.5"));
+    assert_eq!(body["profile"], json!("verifiedmark-rust/0.5"));
     assert_eq!(body["spec"]["implements"], json!([]));
     assert_eq!(body["spec"]["imports"], json!([]));
     assert_eq!(
@@ -267,7 +267,7 @@ fn verifies_ast_v02_shape_and_mcp_oracle_v02() {
     assert_eq!(guide["result"]["isError"], json!(false));
     let gbody: serde_json::Value =
         serde_json::from_str(guide["result"]["content"][0]["text"].as_str().unwrap()).unwrap();
-    assert_eq!(gbody["profile"], json!("verifiedmark-rust/0.4"));
+    assert_eq!(gbody["profile"], json!("verifiedmark-rust/0.5"));
     assert_eq!(gbody["topic"], json!("contracts"));
     assert!(gbody["markdown"].as_str().unwrap().contains("implies"));
 }
@@ -367,12 +367,12 @@ fn verifies_implements_many_to_many_and_imports_federation_and_escapes() {
     .unwrap();
     fs::write(
         dir.path().join("impls.rs.v.md"),
-        "# demo/impls\n\n## Permissions\n- Only: `pure`\n\n## Implements\n- `Zero` : `policy`\n- `Half` : `policy`\n\n## Behavior\n\n### `Zero::apply(&self, x: u64) -> u64`\n- Returns `result == 0`\n\n### `Half::apply(&self, x: u64) -> u64`\n- Returns `result <= x`\n",
+        "# demo/impls\n\n## Permissions\n- Only: `pure`\n\n## Implements\n- `One` : `policy`\n- `Half` : `policy`\n\n## Behavior\n\n### `One::apply(&self, x: u64) -> u64`\n- Returns `result <= x`\n- When `x >= 1`, returns `result == 1`\n\n### `Half::apply(&self, x: u64) -> u64`\n- Returns `result <= x`\n- When `x == 10`, returns `result == 5`\n",
     )
     .unwrap();
     fs::write(
         dir.path().join("impls.rs"),
-        "pub struct Zero;\npub struct Half;\nimpl Zero { pub fn apply(&self, _x: u64) -> u64 { 0 } }\nimpl Half { pub fn apply(&self, x: u64) -> u64 { x / 2 } }\n",
+        "pub struct One;\npub struct Half;\nimpl One { pub fn apply(&self, x: u64) -> u64 { if x >= 1 { 1 } else { 0 } } }\nimpl Half { pub fn apply(&self, x: u64) -> u64 { x / 2 } }\n",
     )
     .unwrap();
     let opts = VerifyOptions {
@@ -394,7 +394,7 @@ fn verifies_implements_many_to_many_and_imports_federation_and_escapes() {
             "name": "verifiedmark_prove_fn",
             "arguments": {
                 "path": dir.path().join("impls.rs").to_str().unwrap(),
-                "function": "Zero::apply",
+                "function": "One::apply",
                 "no_cache": true
             }
         }
@@ -495,12 +495,12 @@ fn verifies_escapes_string_predicates_and_removed_dep_aliases() {
     let str_dir = tempfile::tempdir().unwrap();
     fs::write(
         str_dir.path().join("s.rs.v.md"),
-        "# t/s\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `check(s: &str) -> bool`\n- Given `is_ascii_printable(s)`\n- Returns `result == (not has_control_chars(s))`\n",
+        "# t/s\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `check(s: &str) -> u8`\n- Given `is_ascii_printable(s)`\n- Returns `result == 1 and not has_control_chars(s)`\n",
     )
     .unwrap();
     fs::write(
         str_dir.path().join("s.rs"),
-        "pub fn check(_s: &str) -> bool { true }\n",
+        "pub fn check(_s: &str) -> u8 { 1 }\n",
     )
     .unwrap();
     let srep = verify_paths(&[str_dir.path().to_path_buf()], &opts).unwrap();

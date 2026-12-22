@@ -129,6 +129,7 @@ pub fn step(s: State, ev: Event) -> Option<State> {
 ## Behavior
 
 ### `step(s: State, ev: Event) -> bool`
+- Returns `result == (s == Idle and ev == Start)`
 
 ## State Machine
 ```mermaid

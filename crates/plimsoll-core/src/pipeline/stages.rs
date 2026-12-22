@@ -136,8 +136,10 @@ pub(crate) fn run_proof_stage(
                 || !spec_fn.fuzz.is_empty()
                 || !spec_fn.simulate.is_empty()
                 || is_seq_host_fn);
+        let is_unchecked_only = spec_fn.unchecked_reason.is_some() && spec_fn.contracts.is_empty();
         if (fsm_targets.contains(spec_fn.name.as_str()) && spec_fn.contracts.is_empty())
             || has_exec_only
+            || is_unchecked_only
         {
             continue;
         }
