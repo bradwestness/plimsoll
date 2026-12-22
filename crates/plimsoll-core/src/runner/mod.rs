@@ -34,7 +34,8 @@ use serde::Deserialize;
 
 use crate::analyzer::ParsedModule;
 use crate::runner::codegen::generate_execution_harness;
-use crate::runner::compile::{CompiledTargetExtra, run_harness_with_extra};
+pub(crate) use crate::runner::compile::harness_error_diag;
+use crate::runner::compile::{CompiledTargetExtra, file_has_no_std_attr, run_harness_with_extra};
 use crate::runner::examples::{ParsedExample, parse_examples};
 use crate::runner::fuzz_ast::{ParsedFuzz, parse_fuzz_block};
 use crate::runner::scenario_ast::{ParsedScenario, parse_scenario};
@@ -210,7 +211,42 @@ pub(crate) fn run_scenarios_and_fuzz_with_extra(
     };
 
     collect_harness_results(&run, &expected, spec_display, "scenario", &mut outcome);
+    enforce_scenario_full_count(
+        &mut outcome,
+        parsed_examples.len(),
+        parsed_scenarios.len(),
+        &parsed_fuzz,
+        spec_display,
+    );
     (outcome, Some(run.stdout))
+}
+
+fn enforce_scenario_full_count(
+    outcome: &mut ScenarioOutcome,
+    expected_examples: usize,
+    expected_scenarios: usize,
+    parsed_fuzz: &[ParsedFuzz],
+    spec_display: &str,
+) {
+    if !outcome.diagnostics.is_empty() {
+        return;
+    }
+    let expected_fuzz: usize = parsed_fuzz.iter().map(|f| f.runs as usize).sum();
+    if outcome.examples_checked != expected_examples
+        || outcome.scenarios_passed != expected_scenarios
+        || outcome.fuzz_runs_passed != expected_fuzz
+    {
+        outcome.diagnostics.push(
+            Diagnostic::error(
+                "scenario",
+                format!(
+                    "full-count verification invariant violated: executed {}/{expected_examples} example(s), {}/{expected_scenarios} scenario(s), {}/{expected_fuzz} fuzz run(s)",
+                    outcome.examples_checked, outcome.scenarios_passed, outcome.fuzz_runs_passed,
+                ),
+            )
+            .with_spec(spec_display),
+        );
+    }
 }
 
 fn expected_execution_results<'a>(
@@ -435,28 +471,18 @@ pub(crate) fn run_simulate_with_extra(
     collect_harness_results(&run, &expected, spec_display, "simulate", &mut stage8_proxy);
     outcome.simulate_seeds_passed = stage8_proxy.fuzz_runs_passed;
     outcome.diagnostics = stage8_proxy.diagnostics;
-    (outcome, Some(run.stdout))
-}
-
-pub(crate) fn harness_error_diag(stage: &str, msg: String, spec_display: &str) -> Diagnostic {
-    let low = msg.to_ascii_lowercase();
-    let is_inconclusive = low.contains("timed out")
-        || low.contains("timeout")
-        || low.contains("resource exhaustion")
-        || low.contains("out of memory");
-    let diag = Diagnostic::error(stage, msg).with_spec(spec_display);
-    if is_inconclusive {
-        diag.with_code(crate::spec::report::INCONCLUSIVE_CODE)
-    } else {
-        diag
+    let expected_seeds: usize = parsed_sims.iter().map(|s| s.seeds as usize).sum();
+    if outcome.diagnostics.is_empty() && outcome.simulate_seeds_passed != expected_seeds {
+        outcome.diagnostics.push(
+            Diagnostic::error(
+                "simulate",
+                format!(
+                    "full-count verification invariant violated: executed {}/{} simulate seed(s)",
+                    outcome.simulate_seeds_passed, expected_seeds
+                ),
+            )
+            .with_spec(spec_display),
+        );
     }
-}
-
-fn file_has_no_std_attr(file: &syn::File) -> bool {
-    file.attrs.iter().any(|attr| {
-        attr.path().is_ident("no_std")
-            || attr.path().is_ident("no_core")
-            || (attr.path().is_ident("cfg_attr")
-                && matches!(&attr.meta, syn::Meta::List(ml) if ml.tokens.to_string().contains("no_std")))
-    })
+    (outcome, Some(run.stdout))
 }

@@ -1,7 +1,8 @@
-//! VerifiedMark Core `v0.3` + Rust Profile (`verifiedmark-rust/0.3`) specification parser.
+//! VerifiedMark Core `v0.5` + Rust Profile (`verifiedmark-rust/0.5`) specification parser.
 
 pub mod body;
 pub mod core03_syntax;
+pub mod core05_syntax;
 pub mod directives;
 pub mod evidence;
 pub mod model;

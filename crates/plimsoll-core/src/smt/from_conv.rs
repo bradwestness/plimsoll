@@ -126,6 +126,7 @@ fn lower_from_body_in_ctx(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: ctx.from_depth + 1,
+        contract_aux: std::cell::RefCell::default(),
     };
     finish_from_child(ctx, &mut child, fi, src_key, dst_ty)
 }
@@ -169,6 +170,7 @@ fn lower_cross_module_from_body(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: ctx.from_depth + 1,
+        contract_aux: std::cell::RefCell::default(),
     };
     finish_from_child(ctx, &mut child, fi, src_key, dst_ty)
 }

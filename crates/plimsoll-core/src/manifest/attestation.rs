@@ -254,11 +254,12 @@ fn validate_receipt_report(
     expected_profile_prefix: Option<&str>,
     consumer_overflow: OverflowMode,
 ) -> Result<SpecPermissions, String> {
-    if report.schema_version != REPORT_SCHEMA_VERSION
-        && report.schema_version != "verifiedmark-report/0.3"
-    {
+    if !matches!(
+        report.schema_version.as_str(),
+        REPORT_SCHEMA_VERSION | "verifiedmark-report/0.4" | "verifiedmark-report/0.3"
+    ) {
         return Err(format!(
-            "unsupported receipt schema_version '{}' (expected '{REPORT_SCHEMA_VERSION}' or 'verifiedmark-report/0.3')",
+            "unsupported receipt schema_version '{}' (expected '{REPORT_SCHEMA_VERSION}', 'verifiedmark-report/0.4', or 'verifiedmark-report/0.3')",
             report.schema_version
         ));
     }

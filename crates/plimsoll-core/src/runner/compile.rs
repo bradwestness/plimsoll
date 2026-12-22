@@ -70,6 +70,33 @@ pub(crate) struct CompiledTargetExtra {
     pub(crate) harness_epilogue: Option<String>,
 }
 
+pub(crate) fn harness_error_diag(
+    stage: &str,
+    msg: String,
+    spec_display: &str,
+) -> crate::spec::Diagnostic {
+    let low = msg.to_ascii_lowercase();
+    let is_inconclusive = low.contains("timed out")
+        || low.contains("timeout")
+        || low.contains("resource exhaustion")
+        || low.contains("out of memory");
+    let diag = crate::spec::Diagnostic::error(stage, msg).with_spec(spec_display);
+    if is_inconclusive {
+        diag.with_code(crate::spec::report::INCONCLUSIVE_CODE)
+    } else {
+        diag
+    }
+}
+
+pub(crate) fn file_has_no_std_attr(file: &syn::File) -> bool {
+    file.attrs.iter().any(|attr| {
+        attr.path().is_ident("no_std")
+            || attr.path().is_ident("no_core")
+            || (attr.path().is_ident("cfg_attr")
+                && matches!(&attr.meta, syn::Meta::List(ml) if ml.tokens.to_string().contains("no_std")))
+    })
+}
+
 pub(super) fn run_harness(
     rs_src: &str,
     impl_path: Option<&Path>,

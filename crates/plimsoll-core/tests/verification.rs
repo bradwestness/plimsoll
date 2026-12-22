@@ -161,7 +161,8 @@ fn enforces_panic_freedom_on_unwrap_and_panic_macro() {
 
 ### `unsafe_unwrap(x: Option<i64>) -> i64`
 
-- Returns `result == result`
+- When `x is Some`, returns `result == unwrap(x)`
+- When `x is None`, returns `result == 0`
 ";
     let imp = "pub fn unsafe_unwrap(x: Option<i64>) -> i64 { x.unwrap() }";
     let report = run_pair(spec, imp);
@@ -765,9 +766,9 @@ fn infers_unsigned_type_for_unsuffixed_lhs_literals_in_bv_mode() {
 
 ## Behavior
 
-### `always_nonneg(x: u64) -> bool`
+### `always_nonneg(x: u64) -> u64`
 
-- When `0 <= x`, returns `result == true`
+- When `0 <= x`, returns `result == 1`
 
 ### `gt_zero_u8(y: u8) -> bool`
 
@@ -780,7 +781,7 @@ fn infers_unsigned_type_for_unsuffixed_lhs_literals_in_bv_mode() {
 - Returns `result == 10 / x`
 ";
     let good_imp = "\
-pub fn always_nonneg(x: u64) -> bool { 0 <= x }
+pub fn always_nonneg(x: u64) -> u64 { if 0 <= x { 1 } else { 0 } }
 pub fn gt_zero_u8(y: u8) -> bool { 0 < y }
 pub fn div_from_ten(x: u64) -> u64 { 10 / x }
 ";
@@ -959,14 +960,15 @@ pub fn clamp_ten(hi: u8) -> u8 { 10.clamp(5, hi) }
 ### `wrap_ten_is_zero(x: u8) -> bool`
 
 - When `x == 246`, returns `result == true`
+- When `x == 0`, returns `result == false`
 
-### `hundred_in_small_range() -> bool`
+### `hundred_in_small_range() -> u8`
 
-- Returns `result == false`
+- Returns `result == 1`
 ";
     let valid_bv_imp = "\
 pub fn wrap_ten_is_zero(x: u8) -> bool { 10.wrapping_add(x) == 0 }
-pub fn hundred_in_small_range() -> bool { (0u8..10u8).contains(&100) }
+pub fn hundred_in_small_range() -> u8 { if (0u8..10u8).contains(&100) { 0 } else { 1 } }
 ";
     let ok_bv = run_pair(valid_bv_spec, valid_bv_imp);
     assert!(ok_bv.passed, "diags: {:?}", ok_bv.diagnostics);
@@ -1106,6 +1108,7 @@ fn match_preserves_valid_mut_updates_and_arm_termination() {
 ### `div_some(opt: Option<u32>) -> u32`
 
 - When `opt is None`, returns `result == 0`
+- When `opt == Some(10)`, returns `result == 10`
 
 ### `all_return(opt: Option<u32>) -> u32`
 

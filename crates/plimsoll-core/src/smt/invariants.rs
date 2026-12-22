@@ -211,6 +211,7 @@ pub(crate) fn make_entry_contract_ctx<'a>(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: 0,
+        contract_aux: std::cell::RefCell::default(),
     }
 }
 
@@ -252,6 +253,9 @@ pub(crate) fn collect_imported_entry_invariants(
                 }
             }
         }
+        ctx.contract_aux
+            .borrow_mut()
+            .extend_from(&entry_ctx.contract_aux.borrow());
     }
     Ok(())
 }

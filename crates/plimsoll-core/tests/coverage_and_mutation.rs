@@ -343,7 +343,7 @@ fn mutation_kills_all_on_tight_spec_and_reports_surviving_mutant_with_witness() 
     assert_eq!(tight_report.diagnostics, Vec::new());
     tight_report.validate().expect("valid report");
 
-    // Weak spec: `Returns result >= 0` leaves `x >= 0` -> `x > 0` surviving at x == 0!
+    // Weak spec: `Returns result >= 2` refutes stub `0`, while leaving `x >= 1` -> `x > 1` surviving at x == 1!
     let weak_spec = write_pair(
         &dir,
         "weak",
@@ -357,14 +357,14 @@ fn mutation_kills_all_on_tight_spec_and_reports_surviving_mutant_with_witness() 
 
 ### `nonneg_bump(x: i64) -> i64`
 - Given `x > -100 and x < 100`
-- Returns `result >= 0`
+- Returns `result >= 2`
 ",
         "\
 pub fn nonneg_bump(x: i64) -> i64 {
-    if x >= 0 {
-        x + 1
+    if x >= 1 {
+        x + 2
     } else {
-        -x
+        2
     }
 }
 ",
@@ -411,10 +411,10 @@ pub fn nonneg_bump(x: i64) -> i64 {
 #[test]
 fn mutation_filters_equivalent_mutants_and_obeys_spec_section_12_concrete_kill_note() {
     let dir = TempDir::new().unwrap();
-    let rs = "pub fn double(n: i64) -> i64 { n + n }\n";
+    let rs = "pub fn double_odd(n: i64) -> i64 { (n + n) | 1 }\n";
 
-    // 1. Only proof domain `Given n == 0` and concrete row `n = 0 -> 0`:
-    //    `n + n` and `n - n` agree on BOTH proof domain and all concrete cases => equivalent (filtered).
+    // 1. Only proof domain `Given n == 0` and concrete row `n = 0 -> 1`:
+    //    `(n + n) | 1` and `(n - n) | 1` agree on BOTH proof domain and all concrete cases => equivalent (filtered).
     let equiv_spec = write_pair(
         &dir,
         "equiv_only",
@@ -424,15 +424,18 @@ fn mutation_filters_equivalent_mutants_and_obeys_spec_section_12_concrete_kill_n
 ## Permissions
 - Only: `pure`
 
+## Limits
+- Overflow: bv
+
 ## Behavior
 
-### `double(n: i64) -> i64`
+### `double_odd(n: i64) -> i64`
 - Given `n == 0`
-- Returns `result == 0`
+- Returns `result == 1`
 
 | n | returns |
 | --- | --- |
-| 0 | 0 |
+| 0 | 1 |
 ",
         rs,
     );
@@ -453,8 +456,8 @@ fn mutation_filters_equivalent_mutants_and_obeys_spec_section_12_concrete_kill_n
     equiv_report.validate().expect("valid report");
 
     // 2. SPEC.md §12 mutation note:
-    //    With `Given n == 0`, `n + n` and `n - n` agree for proofs,
-    //    but an example row with `n = 1` and expected return `2` still distinguishes them
+    //    With `Given n == 0`, `(n + n) | 1` and `(n - n) | 1` agree for proofs,
+    //    but an example row with `n = 1` and expected return `3` still distinguishes them
     //    and MUST count as a kill (count = 1, total = 1)!
     let note_spec = write_pair(
         &dir,
@@ -465,15 +468,18 @@ fn mutation_filters_equivalent_mutants_and_obeys_spec_section_12_concrete_kill_n
 ## Permissions
 - Only: `pure`
 
+## Limits
+- Overflow: bv
+
 ## Behavior
 
-### `double(n: i64) -> i64`
+### `double_odd(n: i64) -> i64`
 - Given `n == 0`
-- Returns `result == 0`
+- Returns `result == 1`
 
 | n | returns |
 | --- | --- |
-| 1 | 2 |
+| 1 | 3 |
 ",
         rs,
     );
@@ -545,13 +551,13 @@ fn expect_failure_supports_coverage_and_mutation_stages() {
 
 ### `nonneg_bump(x: i64) -> i64`
 - Given `x > -100 and x < 100`
-- Returns `result >= 0`
+- Returns `result >= 2`
 
 ## Expect Failure
 - Stage: `mutation`
 - Contains: `below required minimum`
 ",
-        "pub fn nonneg_bump(x: i64) -> i64 { if x >= 0 { x + 1 } else { -x } }\n",
+        "pub fn nonneg_bump(x: i64) -> i64 { if x >= 1 { x + 2 } else { 2 } }\n",
     );
 
     let mut mut_opts = no_cache_opts();

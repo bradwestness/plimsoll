@@ -184,6 +184,10 @@ fn executes_bounded_seeded_fuzz_generators_and_roundtrips() {
 
 ### `sum_i64(nums: &[i64]) -> i64`
 
+| nums | returns |
+| --- | --- |
+| &[1, 2, 3] | 6 |
+
 #### Fuzz (20 runs, `nums`: buf(0..=16, -50..=50))
 - `result >= -800 and result <= 800`
 - `not result == 9999`

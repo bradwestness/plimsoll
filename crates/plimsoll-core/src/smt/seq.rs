@@ -208,13 +208,7 @@ pub(crate) fn lower_array_expr(
                 let (_, s) = v.as_scalar()?;
                 smts.push(s.to_string());
             }
-            return Ok(SmtVal::Scalar {
-                expr: smt_seq_from_exprs(&smts, &ty, ctx.overflow),
-                ty: RustType::Seq {
-                    elem: Box::new(ty),
-                    fixed_len: Some(elems.len()),
-                },
-            });
+            return Ok(bind_seq_literal(ctx, &smts, &ty));
         }
         if ty == RustType::Int(U8_KIND) {
             let mut vals = Vec::with_capacity(elems.len());
@@ -251,24 +245,44 @@ fn build_seq_literal(
         let (_, s) = v.as_scalar()?;
         smts.push(s.to_string());
     }
-    Ok(SmtVal::Scalar {
-        ty: RustType::Seq {
-            elem: Box::new(elem_ty.clone()),
-            fixed_len: Some(elems.len()),
-        },
-        expr: smt_seq_from_exprs(&smts, elem_ty, ctx.overflow),
-    })
+    Ok(bind_seq_literal(ctx, &smts, elem_ty))
+}
+
+fn bind_seq_literal(ctx: &mut LowerCtx<'_>, exprs: &[String], elem_ty: &RustType) -> SmtVal {
+    let seq_expr = smt_seq_from_exprs(exprs, elem_ty, ctx.overflow);
+    let ty = RustType::Seq {
+        elem: Box::new(elem_ty.clone()),
+        fixed_len: Some(exprs.len()),
+    };
+    if exprs.is_empty() {
+        return SmtVal::Scalar { ty, expr: seq_expr };
+    }
+    let id = ctx.call_counter;
+    ctx.call_counter += 1;
+    let sym = format!("__arr_{id}");
+    let sort = seq_elem_smt_sort(elem_ty, ctx.overflow);
+    ctx.extra_decls
+        .push(format!("(declare-const {sym} (Seq {sort}))"));
+    ctx.extra_assumptions.push(format!("(= {sym} {seq_expr})"));
+    ctx.extra_assumptions
+        .push(format!("(= (seq.len {sym}) {})", exprs.len()));
+    for (idx, elem_smt) in exprs.iter().enumerate() {
+        ctx.extra_assumptions
+            .push(format!("(= (seq.nth {sym} {idx}) {elem_smt})"));
+    }
+    SmtVal::Scalar { ty, expr: sym }
 }
 
 fn smt_seq_from_exprs(exprs: &[String], elem_ty: &RustType, overflow: OverflowMode) -> String {
-    match exprs.len() {
-        0 => empty_seq_smt(elem_ty, overflow),
-        1 => format!("(seq.unit {})", exprs[0]),
-        _ => {
-            let units: Vec<String> = exprs.iter().map(|e| format!("(seq.unit {e})")).collect();
-            format!("(seq.++ {})", units.join(" "))
-        }
+    let mut iter = exprs.iter().rev();
+    let Some(last) = iter.next() else {
+        return empty_seq_smt(elem_ty, overflow);
+    };
+    let mut acc = format!("(seq.unit {last})");
+    for elem in iter {
+        acc = format!("(seq.++ (seq.unit {elem}) {acc})");
     }
+    acc
 }
 
 /// Lowers `base[idx]` for both `RustType::Bytes` and `RustType::Seq`.

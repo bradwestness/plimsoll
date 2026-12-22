@@ -1,4 +1,4 @@
-//! State-machine parser for VerifiedMark Core `v0.3` + Rust Profile (`verifiedmark-rust/0.3`).
+//! State-machine parser for VerifiedMark Core `v0.5` + Rust Profile (`verifiedmark-rust/0.5`).
 
 mod validation;
 
@@ -384,6 +384,7 @@ impl SpecParser {
             parameters,
             return_type,
             line: line_no,
+            unchecked_reason: None,
             contracts: Vec::new(),
             examples: None,
             cases: Vec::new(),

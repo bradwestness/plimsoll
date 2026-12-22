@@ -1,5 +1,6 @@
 //! Lowering of `syn` Rust function bodies into SMT-LIB2 with path-sensitive safety obligations.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use syn::{Block, Expr, ExprIf, Pat, Stmt};
@@ -13,6 +14,7 @@ use crate::smt::types::{RustType, SmtVal, infer_int_kind, is_bv_mode};
 use crate::smt::value::validate_int_literal;
 use crate::smt::{calls, contract_lower, loops, pattern, rust_ops, seq, structs};
 use crate::spec::{OverflowMode, PanicMode, PointerWidth, SpecDocument};
+pub use contract_lower::ContractAux;
 
 /// Lowering context carrying active bindings, path condition, and collected obligations.
 pub struct LowerCtx<'a> {
@@ -63,6 +65,8 @@ pub struct LowerCtx<'a> {
     pub terminated: bool,
     /// Current nested `From::from` lowering depth (cycle guard).
     pub from_depth: usize,
+    /// Auxiliary SMT declarations/axioms emitted by `count`/`permutation` contract lowering.
+    pub contract_aux: RefCell<ContractAux>,
 }
 
 impl LowerCtx<'_> {

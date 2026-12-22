@@ -1,4 +1,4 @@
-//! Multi-stage VerifiedMark verification pipeline (`SPEC.md` §12, 11 canonical stages).
+//! Multi-stage VerifiedMark verification pipeline (`SPEC.md` §12, 12 canonical stages).
 
 mod completeness_stage;
 mod discovery;
@@ -382,6 +382,11 @@ fn verify_behavior_impl(
             return Ok(());
         }
     }
+    counters.summary.unchecked_exports += spec
+        .functions
+        .iter()
+        .filter(|f| f.unchecked_reason.is_some())
+        .count();
     if opts.check_only {
         return Ok(());
     }
@@ -437,7 +442,9 @@ fn verify_behavior_impl(
             counters,
         );
     }
-    if !has_errors(spec_diags) && (opts.run_coverage() || opts.run_mutation()) {
+    if !has_errors(spec_diags)
+        && (opts.function_filter.is_none() || opts.run_coverage() || opts.run_mutation())
+    {
         run_completeness_stages(
             spec,
             &merged_module,

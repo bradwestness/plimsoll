@@ -48,6 +48,7 @@ fn proves_multi_arm_payload_enum_match_destructuring_and_catches_bugs() {
 ### `normalize_event(ev: Event) -> u64`
 
 - Returns `result <= 100`
+- When `ev == Event::Credit(50)`, returns `result == 50`
 ";
     let imp = r"
 pub enum Action {

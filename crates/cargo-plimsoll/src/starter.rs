@@ -3,7 +3,7 @@
 pub(crate) const STARTER_SPEC: &str = "\
 # verified/quota
 
-Starter VerifiedMark Rust Profile (`verifiedmark-rust/0.3`) specification.
+Starter VerifiedMark Rust Profile (`verifiedmark-rust/0.5`) specification.
 
 ## Permissions
 - Only: `pure`

@@ -449,5 +449,6 @@ pub(super) fn build_fsm_ctx<'a>(
         shadow_stack: Vec::new(),
         terminated: false,
         from_depth: 0,
+        contract_aux: std::cell::RefCell::default(),
     }
 }

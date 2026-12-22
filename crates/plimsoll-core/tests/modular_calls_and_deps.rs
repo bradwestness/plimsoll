@@ -37,16 +37,18 @@ fn intra_module_modular_call_proves_valid_and_enforces_precondition_and_congruen
 
 - Given `x <= 1000`
 - Returns `result <= x`
+- When `x == 10`, returns `result == 5`
 
 ### `caller_ok(x: u64) -> u64`
 
 - Given `x <= 1000`
 - Returns `result <= 1000`
+- When `x == 10`, returns `result == 5`
 
-### `congruence_ok(x: u64) -> bool`
+### `congruence_ok(x: u64) -> u64`
 
 - Given `x <= 1000`
-- Returns `result == true`
+- Returns `result == 1`
 ";
     let rs = r"
 pub fn half_bounded(x: u64) -> u64 {
@@ -58,8 +60,8 @@ pub fn caller_ok(x: u64) -> u64 {
     x - h
 }
 
-pub fn congruence_ok(x: u64) -> bool {
-    half_bounded(x) == half_bounded(x)
+pub fn congruence_ok(x: u64) -> u64 {
+    if half_bounded(x) == half_bounded(x) { 1 } else { 0 }
 }
 ";
     std::fs::write(dir.path().join("intra.rs.v.md"), spec).unwrap();
@@ -489,6 +491,11 @@ fn write_tag_service_fixture(service: &Path) {
 - Then `returns == "rejected:bad_1"`
 
 ### `check_tag(tag: &str) -> bool`
+
+| tag | returns |
+| --- | --- |
+| "ok_1" | true |
+| "bad_1" | false |
 
 #### Fuzz (16 runs, `tag`: ascii(0..=16))
 - `result == starts_with(tag, "ok_")`
@@ -942,7 +949,7 @@ fn modular_calls_discharge_invariants_for_qualified_and_same_module_imported_arg
         ("use crate::m::Positive as Pos;", "Pos"),
     ] {
         let spec = format!(
-            "# c\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `helper(p: {ty_name}) -> u32`\n\n- Returns `result == 1 / p.x`\n\n### `bad() -> u32`\n\n- Returns `result >= 0`\n"
+            "# c\n\n## Permissions\n- Only: `pure`\n\n## Behavior\n\n### `helper(p: {ty_name}) -> u32`\n\n- Returns `result == 1 / p.x`\n\n### `bad() -> u32`\n\n- Returns `result == 1`\n"
         );
         let rs_bad = format!(
             "{import_line}\npub fn helper(p: {ty_name}) -> u32 {{ 1 / p.x }}\npub fn bad() -> u32 {{ helper({ty_name} {{ x: 0 }}) }}\n"

@@ -36,6 +36,9 @@ pub(crate) fn lower_contract_call(
         "unwrap_or" if args.len() == 2 => lower_unwrap_or(scope, args, env),
         "tag" if args.len() == 1 => lower_tag_call(scope, &args[0], env),
         "forall" => crate::smt::quantifiers::lower_forall(scope, args, env),
+        "exists" => crate::smt::quantifiers::lower_exists(scope, args, env),
+        "count" => crate::smt::quantifiers::lower_count(scope, args, env),
+        "permutation" => crate::smt::quantifiers::lower_permutation(scope, args, env),
         "starts_with"
         | "ends_with"
         | "contains"

@@ -23,7 +23,7 @@ use starter::{STARTER_IMPL, STARTER_SPEC};
     name = "cargo-plimsoll",
     bin_name = "cargo plimsoll",
     version,
-    about = "VerifiedMark (verifiedmark-rust/0.3) formal verification & capability confinement for Rust"
+    about = "VerifiedMark (verifiedmark-rust/0.5) formal verification & capability confinement for Rust"
 )]
 struct Cli {
     #[command(subcommand)]
@@ -68,7 +68,7 @@ enum PlimsollCommand {
     },
     /// Print the concise Plimsoll Rust Profile authoring guide.
     Guide,
-    /// Parse a single `*.rs.v.md` file (or `-` for stdin) and emit `verifiedmark-ast/0.3` JSON.
+    /// Parse a single `*.rs.v.md` file (or `-` for stdin) and emit `verifiedmark-ast/0.5` JSON.
     Parse {
         /// Spec file path or `-` for stdin.
         file: String,
@@ -78,7 +78,7 @@ enum PlimsollCommand {
         /// Paths to spec files or directories.
         #[arg(default_value = ".")]
         paths: Vec<PathBuf>,
-        /// Emit canonical `verifiedmark-report/0.3` JSON.
+        /// Emit canonical `verifiedmark-report/0.5` JSON.
         #[arg(long)]
         json: bool,
         /// Optional JSON attestation receipts file for cross-profile `## Imports`.
@@ -90,7 +90,7 @@ enum PlimsollCommand {
         /// Paths to spec files or directories.
         #[arg(default_value = ".")]
         paths: Vec<PathBuf>,
-        /// Emit canonical `verifiedmark-report/0.3` JSON.
+        /// Emit canonical `verifiedmark-report/0.5` JSON.
         #[arg(long)]
         json: bool,
         /// Per-obligation Z3 timeout in seconds (clamped to `1..=300`).
