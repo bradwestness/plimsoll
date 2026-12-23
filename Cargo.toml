@@ -16,7 +16,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2024"
 rust-version = "1.89"
 license = "MIT"
@@ -28,9 +28,9 @@ keywords = ["verifiedmark", "verification", "z3", "smt", "specification"]
 categories = ["development-tools::testing", "development-tools::cargo-plugins"]
 
 [workspace.dependencies]
-plimsoll = { version = "0.8.0", path = "crates/plimsoll" }
-plimsoll-macros = { version = "0.8.0", path = "crates/plimsoll-macros" }
-plimsoll-core = { version = "0.8.0", path = "crates/plimsoll-core" }
+plimsoll = { version = "0.9.0", path = "crates/plimsoll" }
+plimsoll-macros = { version = "0.9.0", path = "crates/plimsoll-macros" }
+plimsoll-core = { version = "0.9.0", path = "crates/plimsoll-core" }
 clap = { version = "4.5", features = ["derive"] }
 proc-macro2 = "1.0"
 quote = "1.0"
