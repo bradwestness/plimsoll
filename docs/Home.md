@@ -6,7 +6,7 @@ Welcome to the **Plimsoll** Wiki—the Rust toolchain implementing [VerifiedMark
 
 - **CLI (`cargo plimsoll`):** [`cargo-plimsoll` on crates.io](https://crates.io/crates/cargo-plimsoll) (`cargo install cargo-plimsoll`)
 - **Dev Test Harness:** [`plimsoll` on crates.io](https://crates.io/crates/plimsoll) · [Docs.rs](https://docs.rs/plimsoll)
-- **Releases & Conformance:** [GitHub Releases (`v0.8.0`)](https://github.com/bradwestness/plimsoll/releases) · [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) (VerifiedMark `v0.4.0`)
+- **Releases & Conformance:** [GitHub Releases (`v0.9.0`)](https://github.com/bradwestness/plimsoll/releases) · [`CONFORMANCE.md`](https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md) (VerifiedMark `v0.5.0`)
 
 ## Contents
 

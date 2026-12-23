@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.9.0] - 2026-12-22
+
 ### Added
-- **VerifiedMark Core `0.5` / Report `0.5` / AST `0.5` / Rust Profile `0.5` Conformance (`verifiedmark-core/0.5`, `verifiedmark-report/0.5`, `verifiedmark-ast/0.5`, `verifiedmark-rust/0.5`):**
+- **VerifiedMark Core `0.5` / Report `0.5` / AST `0.5` / Rust Profile `0.5` Conformance (`verifiedmark-core/0.5`, `verifiedmark-report/0.5`, `verifiedmark-ast/0.5`, `verifiedmark-rust/0.5`, pinned to frozen `v0.5.0` / `ae513244`):**
   - Added `- Unchecked: \`<reason>\`` directive on `## Behavior` exports (rejecting empty, un-backticked, duplicate, or `## Interface`/`## Tests` usages at `parse`, serializing `unchecked_reason` in AST JSON, and reporting `summary.unchecked_exports`).
   - Enforced Core `0.5` §6.1 no-silent-prose (every `## Behavior` export requires a postcondition, executable check/diagram, or `- Unchecked: \`<reason>\``) and §6.5 balanced concrete-example-only `bool` coverage (both `true` and `false` required at `parse`).
   - Added parse-time arity/binder validation and Z3 SMT-LIB2 lowering for Core `0.5` §6.3 `exists(i, lo, hi, body)`, `count(i, lo, hi, body)`, and `permutation(a, b)` alongside `forall` (quantifier-free expansion for static fixed arrays, `define-fun-rec` + sound axioms for symbolic slices, fail-closed in `Overflow: bv`).

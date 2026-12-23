@@ -1,6 +1,6 @@
 # VerifiedMark Conformance (`plimsoll`)
 
-This document records **Plimsoll**'s conformance against the [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.5` (`b3069b53`) specification suite and conformance corpus.
+This document records **Plimsoll** (`v0.9.0`)'s conformance against the frozen [VerifiedMark](https://github.com/bradwestness/verifiedmark) `v0.5.0` (`ae513244`, commit `ae5132446998ae684436a29dc481da227708d18f`) specification suite and conformance corpus.
 
 ## Supported Specification Surfaces
 
