@@ -1,0 +1,119 @@
+    <!-- PLATE 1: Riveted Steel Cargo Hull Bulkhead Hero -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="hull-plate hero-plate">
+          <span class="rivet rivet-tl" aria-hidden="true"></span>
+          <span class="rivet rivet-tr" aria-hidden="true"></span>
+          <span class="rivet rivet-bl" aria-hidden="true"></span>
+          <span class="rivet rivet-br" aria-hidden="true"></span>
+
+          <!-- Playful Rust Crab (Ferris) Captain Cameo peeking over the starboard hull edge -->
+          <div class="ferris-cameo" title="Ahoy! Chief Safety Inspector checking the Plimsoll load line.">
+            <svg viewBox="0 0 180 135" width="156" height="117" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Rust crab captain peeking over the ship's hull checking the Plimsoll load line">
+              <defs>
+                <filter id="crabShadow" x="-15%" y="-15%" width="135%" height="135%">
+                  <feDropShadow dx="0" dy="5" stdDeviation="3.5" flood-color="#000000" flood-opacity="0.42"/>
+                </filter>
+                <linearGradient id="crabShell" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stop-color="#f47b42"/>
+                  <stop offset="60%" stop-color="#dd5324"/>
+                  <stop offset="100%" stop-color="#b53b16"/>
+                </linearGradient>
+              </defs>
+              <g filter="url(#crabShadow)">
+                <!-- Back legs peeking over hull edge -->
+                <path d="M 32 104 Q 16 96 14 114" fill="none" stroke="#c9461d" stroke-width="8" stroke-linecap="round"/>
+                <path d="M 148 104 Q 164 96 166 114" fill="none" stroke="#c9461d" stroke-width="8" stroke-linecap="round"/>
+                <!-- Crab carapace body -->
+                <path d="M 32 112 C 30 66 56 46 90 46 C 124 46 150 66 148 112 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.5"/>
+                <!-- Subtle spiny Ferris scallops along upper shell -->
+                <path d="M 42 74 L 34 64 L 50 62 M 138 74 L 146 64 L 130 62" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2" stroke-linejoin="round"/>
+                <!-- Tiny white Maritime Captain's Cap -->
+                <path d="M 60 52 C 62 34 76 28 90 28 C 104 28 118 34 120 52 Z" fill="#f7f9fc" stroke="#22354a" stroke-width="2"/>
+                <!-- Dark navy cap band + gold anchor pip -->
+                <rect x="61" y="45" width="58" height="9" rx="3" fill="#14263a"/>
+                <circle cx="90" cy="49.5" r="3" fill="#f2cc73"/>
+                <!-- Cap visor brim -->
+                <path d="M 62 54 Q 90 61 118 54 L 114 58 Q 90 64 66 58 Z" fill="#0d1a29"/>
+                <!-- Expressive eyes -->
+                <circle cx="71" cy="78" r="10.5" fill="#ffffff" stroke="#8c2b0e" stroke-width="2"/>
+                <circle cx="109" cy="78" r="10.5" fill="#ffffff" stroke="#8c2b0e" stroke-width="2"/>
+                <circle cx="73" cy="79" r="5.2" fill="#101c28"/>
+                <circle cx="107" cy="79" r="5.2" fill="#101c28"/>
+                <circle cx="75" cy="76.5" r="1.8" fill="#ffffff"/>
+                <circle cx="109" cy="76.5" r="1.8" fill="#ffffff"/>
+                <!-- Friendly smile -->
+                <path d="M 79 94 Q 90 102 101 94" fill="none" stroke="#5b1b08" stroke-width="2.6" stroke-linecap="round"/>
+                <!-- Left claw resting on the hull rail -->
+                <path d="M 22 98 C 12 84 22 72 34 80 L 29 88 L 40 86 C 42 98 32 108 22 98 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.2"/>
+                <!-- Right claw holding a tiny brass Plimsoll inspection glass -->
+                <path d="M 158 98 C 168 84 158 72 146 80 L 151 88 L 140 86 C 138 98 148 108 158 98 Z" fill="url(#crabShell)" stroke="#8c2b0e" stroke-width="2.2"/>
+                <!-- Brass magnifying lens -->
+                <line x1="152" y1="86" x2="158" y2="72" stroke="#c89a42" stroke-width="3.5" stroke-linecap="round"/>
+                <circle cx="163" cy="61" r="11" fill="#8dd3ff" fill-opacity="0.32" stroke="#e8c474" stroke-width="3"/>
+                <path d="M 158 56 Q 162 53 166 56" fill="none" stroke="#ffffff" stroke-opacity="0.8" stroke-width="1.8" stroke-linecap="round"/>
+              </g>
+            </svg>
+          </div>
+
+          <div class="hull-frame">
+            <div class="hero-inner">
+              <div class="porthole-mount">
+                <img class="hero-logo" src="assets/logo.png" alt="Plimsoll P-Monogram Load-Line Logo" width="124" height="124" />
+              </div>
+              <p class="hero-kicker">Plimsoll v0.9.0 &middot; verifiedmark-rust/0.5 (VerifiedMark v0.5.0) &middot; Z3 Formal Proofs</p>
+              <h1>Spec-driven formal verification for Rust</h1>
+              <p class="epigraph">&ldquo;Keep your Cargo above the Plimsoll line.&rdquo;</p>
+              <p class="subtitle">
+                Humans review concise <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> (<code>*.rs.v.md</code>) specs
+                declaring capabilities, contracts, panic-freedom, Mermaid state machines, sequences, topologies, and executable tests.
+                Implementations live in plain, zero-dependency <code>#![no_std]</code> Rust modules, and <strong>Plimsoll + Z3</strong> verify every rule mechanically on 100% stable Rust.
+              </p>
+
+              <div class="install-box">
+                <span class="install-prompt" aria-hidden="true">$</span>
+                <code id="install-cmd">cargo install cargo-plimsoll</code>
+                <button id="copy-install" class="copy-btn" type="button" aria-label="Copy install command" title="Copy install command">
+                  <svg class="icon-copy" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+                  <svg class="icon-check" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>
+                </button>
+              </div>
+
+              <div class="cta-row">
+                <a class="btn btn-vermilion" href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis">
+                  <span>Explore mini-redis Example</span>
+                  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+                </a>
+                <a class="btn btn-steel" href="#demo-video">Watch Demo (1:39)</a>
+                <a class="btn btn-steel" href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll on Crates.io</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust Profile (0.4)</a>
+                <a class="btn btn-steel" href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a>
+              </div>
+            </div>
+
+            <!-- Vermilion Plimsoll Waterline Divider -->
+            <div class="waterline-bar" aria-hidden="true"></div>
+
+            <!-- Lloyd's Maritime Registration Title Block -->
+            <div class="title-block" aria-label="Vessel specifications">
+              <div class="tb-cell">
+                <span class="tb-label">Release</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/releases">v0.9.0</a> &middot; Stable Rust (Ed. 2024)</span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Profile</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">verifiedmark-rust/0.5</a></span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Conformance</span>
+                <span class="tb-value"><a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">VerifiedMark v0.5.0</a></span>
+              </div>
+              <div class="tb-cell">
+                <span class="tb-label">Safety Gate</span>
+                <span class="tb-value">forbid(unsafe) &middot; Panic-Free</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>

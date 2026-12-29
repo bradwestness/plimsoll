@@ -1,0 +1,105 @@
+; Pure-Terrane browser Wasm controller for `plimsoll.westness.cc` (`plimsoll_site_client/main`).
+; Replaces all inline page JavaScript with zero hand-written UI JS.
+(module plimsoll_site_client/main
+  (use std/core/cursor as cur)
+  (use ext/browser/js as js)
+  (use ext/browser/dom as dom)
+  (use ext/browser/ux as ux)
+  (use ext/browser/device as dev)
+
+  (const LOGO_FALLBACK bytes "assets/plimsoll.svg")
+
+  (fn logo_fallback_src
+    (params (ref current bytes))
+    (eff)
+    (ens (or (eq (len result) 0) (eq (len result) 19)))
+    (ret bytes)
+    (body
+      (if (call cur::bytes_eq current LOGO_FALLBACK) (then (ret "")))
+      (ret LOGO_FALLBACK)))
+
+  (fn mount_copy_install
+    (params)
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let btn (call js::query_el "#copy-install"))
+      (let cmd (call js::query_el "#install-cmd"))
+      (if (or (le btn 0) (le cmd 0))
+        (then (do (call js::drop btn)) (do (call js::drop cmd)) (ret unit)))
+      (do (call js::drop cmd))
+      (let on_click (lambda js::JsHandler
+                      (cap)
+                      (params (val _e i64) (val _u i64))
+                      (let el (call js::query_el "#install-cmd"))
+                      (if (le el 0) (then (ret 0)))
+                      (let txt (call js::get_str el "textContent"))
+                      (do (call js::drop el))
+                      (let on_cp (lambda dom::JsCallback
+                                   (cap)
+                                   (params (ref st_s bytes))
+                                   (if (call cur::bytes_eq st_s "ok")
+                                     (then
+                                       (let prev_t (call js::get_i64 js::JS_STATE "copyTimer"))
+                                       (if (gt prev_t 0) (then (do (call ux::timeout_clear prev_t))))
+                                       (do (call dom::add_class "#copy-install" "copied"))
+                                       (let on_reset (lambda js::TextCallback
+                                                       (cap)
+                                                       (params (ref _s bytes))
+                                                       (do (call dom::remove_class "#copy-install" "copied"))
+                                                       (do (call js::set_num js::JS_STATE "copyTimer" 0))
+                                                       (ret unit)))
+                                       (let tid (call ux::timeout_set 1600 on_reset))
+                                       (do (call js::set_num js::JS_STATE "copyTimer" tid))))
+                                   (ret "")))
+                      (let _c (call dev::clipboard_write txt on_cp))
+                      (ret 0)))
+      (do (call js::on_event btn "click" on_click))
+      (do (call js::drop btn))
+      (ret unit)))
+
+  (fn apply_logo_fallback
+    (params (val img i64))
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (if (le img 0) (then (ret unit)))
+      (let cur_src (call js::to_str_drop (call js::call1_str img "getAttribute" "src")))
+      (let next_src (call logo_fallback_src cur_src))
+      (if (gt (len next_src) 0)
+        (then (do (call js::drop (call js::call2_str img "setAttribute" "src" next_src)))))
+      (ret unit)))
+
+  (fn mount_logo_fallback
+    (params)
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (let img (call js::query_el "img.hero-logo"))
+      (if (le img 0) (then (ret unit)))
+      (let done (call js::get_bool img "complete"))
+      (let nw (call js::get_i64 img "naturalWidth"))
+      (if (and done (eq nw 0)) (then (do (call apply_logo_fallback img))))
+      (let on_err (lambda js::JsHandler
+                    (cap)
+                    (params (val _e i64) (val _u i64))
+                    (let el (call js::query_el "img.hero-logo"))
+                    (if (gt el 0)
+                      (then
+                        (do (call apply_logo_fallback el))
+                        (do (call js::drop el))))
+                    (ret 0)))
+      (do (call js::on_event img "error" on_err))
+      (do (call js::drop img))
+      (ret unit)))
+
+  (fn mount
+    (params)
+    (eff alloc dom)
+    (ret unit)
+    (body
+      (do (call ux::mount_theme_toggle "#theme-toggle" "theme" true))
+      (do (call mount_copy_install))
+      (do (call mount_logo_fallback))
+      (ret unit)))
+)

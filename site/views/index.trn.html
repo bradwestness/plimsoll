@@ -1,0 +1,42 @@
+@extends('layouts/base.trn.html')
+@slot('title')Plimsoll — Spec-Driven Formal Verification for Rust@endslot
+@slot('head_extra')
+  <meta name="description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md, verifiedmark-rust/0.5) specs, capability confinement, panic-freedom, Mermaid FSM checks, and Z3 formal proofs for stable Rust." />
+  <meta name="author" content="Brad Westness" />
+  <link rel="canonical" href="https://plimsoll.westness.cc/" />
+
+  <meta property="og:type" content="website" />
+  <meta property="og:site_name" content="Plimsoll" />
+  <meta property="og:locale" content="en_US" />
+  <meta property="og:title" content="Plimsoll — Spec-Driven Formal Verification for Rust" />
+  <meta property="og:description" content="Keep your Cargo above the Plimsoll line. VerifiedMark (*.rs.v.md) specs, capability confinement, panic-freedom, and Z3 formal proofs for stable Rust." />
+  <meta property="og:url" content="https://plimsoll.westness.cc/" />
+  <meta property="og:image" content="https://plimsoll.westness.cc/assets/logo.png" />
+@endslot
+@slot('head_scripts')
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "SoftwareSourceCode",
+    "name": "Plimsoll",
+    "version": "0.9.0",
+    "url": "https://plimsoll.westness.cc/",
+    "codeRepository": "https://github.com/bradwestness/plimsoll",
+    "programmingLanguage": "Rust",
+    "license": "https://opensource.org/licenses/MIT",
+    "description": "VerifiedMark (*.rs.v.md, verifiedmark-rust/0.5) specifications, capability confinement, panic-freedom proofs, Mermaid stateDiagram-v2 FSM verification, and Z3 formal proofs for stable Rust.",
+    "author": {
+      "@type": "Person",
+      "name": "Brad Westness",
+      "url": "https://brad.westness.cc/about/"
+    }
+  }
+  </script>
+@endslot
+@slot('content')
+  <main class="ship-deck">
+@include('partials/deck_props.trn.html')
+@include('partials/hero.trn.html')
+@include('partials/charts.trn.html')
+  </main>
+@endslot

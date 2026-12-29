@@ -11,3 +11,5 @@ examples/greenhouse/crates/greenhouse/src/timing.rs linguist-generated=true
 examples/greenhouse/crates/greenhouse/src/watering.rs linguist-generated=true
 examples/trendline/crates/trendline/src/scan.rs linguist-generated=true
 crates/plimsoll-core/src/limits.rs linguist-generated=true
+site/.trn/** linguist-generated=true
+site/client/.trn/** linguist-generated=true

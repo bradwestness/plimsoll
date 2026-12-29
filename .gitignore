@@ -1,5 +1,8 @@
 /target
 /.plimsoll-cache
+/.terrane/
+/site-dist/
+**/.trn/build/
 **/*.rs.bk
 *.swp
 .DS_Store

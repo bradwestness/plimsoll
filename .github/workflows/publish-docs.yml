@@ -26,10 +26,23 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Assemble Site
+      - name: Install Z3 solver
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq --no-install-recommends z3
+
+      - name: Install Terrane
         run: |
-          mkdir -p ./site-dist/assets
-          cp -r ./site/* ./site-dist/
+          curl -fsSL https://raw.githubusercontent.com/bradwestness/terrane/main/install.sh | sh
+          echo "$HOME/.terrane/bin" >> "$GITHUB_PATH"
+          "$HOME/.terrane/bin/terrane" --version
+
+      - name: Verify & Build Site with Slipform
+        run: |
+          terrane verify site
+          terrane verify site/client
+          mkdir -p ./site-dist/wasm ./site-dist/assets ./.terrane
+          terrane build site/client -o ./site-dist/wasm/site.wasm
+          terrane build site --native -o ./.terrane/site-builder
+          ./.terrane/site-builder site-dist
           cp -r ./assets/* ./site-dist/assets/
           echo "plimsoll.westness.cc" > ./site-dist/CNAME
 
