@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  @theme('theme', '#c59c6c', '#102030')
+  <title>@yield('title', 'Plimsoll — Spec-Driven Formal Verification for Rust')</title>
+  @yield('head_extra')
+  <link rel="icon" href="assets/icon.png" type="image/png" />
+  <link rel="apple-touch-icon" href="assets/logo.png" />
+  <link rel="stylesheet" href="styles.css" />
+  @yield('head_scripts')
+</head>
+<body>
+  <!-- Sticky Brushed-Brass Ship's Bridge Rail & Fathom Gauge -->
+  <header class="topbar">
+    <div class="container topbar-inner">
+      <a class="brand" href="./">
+        <img src="assets/icon.png" alt="Plimsoll" width="32" height="32" style="border-radius: 7px;" />
+        <span class="brand-text">Plimsoll</span>
+        <span class="brand-tag">LL-01</span>
+      </a>
+      <nav class="nav" aria-label="Primary navigation">
+        <a href="#demo-video">Video</a>
+        <a href="https://crates.io/crates/cargo-plimsoll">cargo-plimsoll</a>
+        <a href="https://docs.rs/plimsoll">Docs.rs</a>
+        <a href="https://github.com/bradwestness/plimsoll/blob/main/CONFORMANCE.md">Conformance</a>
+        <a href="https://github.com/bradwestness/plimsoll/wiki">Wiki</a>
+        <a href="https://github.com/bradwestness/plimsoll/releases">Releases</a>
+        <a href="https://westness.cc/discord" title="Join #plimsoll on the westness.cc Discord">Discord</a>
+        <a href="https://github.com/bradwestness/plimsoll">GitHub</a>
+        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Toggle bridge watch lighting" title="Toggle Night Watch / Daylight Chartroom">
+          <svg class="icon-sun" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          <svg class="icon-moon" xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+        </button>
+      </nav>
+    </div>
+    <div class="gauge-ticks" aria-hidden="true"></div>
+  </header>
+
+  @yield('content')
+
+  @include('partials/footer.trn.html')
+
+  <script type="module" src="terrane.boot.mjs" data-wasm="wasm/site.wasm"></script>
+</body>
+</html>

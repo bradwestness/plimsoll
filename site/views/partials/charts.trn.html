@@ -1,0 +1,258 @@
+    <!-- VIDEO CHART: Pinned Maritime Nautical Chart — Feature Demo -->
+    <section id="demo-video" class="deck-section">
+      <div class="container">
+        <div class="chart-sheet video-chart">
+          <span class="pin pin-tl" aria-hidden="true"></span>
+          <span class="pin pin-tr" aria-hidden="true"></span>
+          <span class="pin pin-bl" aria-hidden="true"></span>
+          <span class="pin pin-br" aria-hidden="true"></span>
+
+          <div class="sheet-header">
+            <span class="sheet-code">CHART N-00 // FEATURE DEMO</span>
+            <h2>Watch Plimsoll in 99 Seconds</h2>
+            <p class="section-lead">
+              See how <code>*.rs.v.md</code> specs, <code>Panic: forbid</code>, Z3 formal proofs, and Mermaid state
+              machines verify plain stable Rust modules with zero runtime dependencies.
+            </p>
+          </div>
+
+          <div class="video-frame-wrap">
+            <iframe
+              src="https://www.youtube-nocookie.com/embed/iLMW9JYEvt8?rel=0"
+              title="Plimsoll: VerifiedMark Specs, Panic-Freedom and Z3 Proofs for Stable Rust"
+              loading="lazy"
+              allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
+              referrerpolicy="strict-origin-when-cross-origin"
+              allowfullscreen
+            ></iframe>
+          </div>
+
+          <div class="video-meta-bar">
+            <span>Part of the <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> hub-and-spoke ecosystem.</span>
+            <span class="video-meta-links">
+              <a href="https://youtu.be/iLMW9JYEvt8" target="_blank" rel="noopener">Watch on YouTube</a>
+              <span aria-hidden="true">&middot;</span>
+              <a href="https://www.youtube.com/watch?v=CkLXpu-cHnE" target="_blank" rel="noopener">VerifiedMark Overview</a>
+            </span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART 2: Pinned Maritime Nautical Chart — Architecture -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="chart-sheet">
+          <span class="pin pin-tl" aria-hidden="true"></span>
+          <span class="pin pin-tr" aria-hidden="true"></span>
+          <span class="pin pin-bl" aria-hidden="true"></span>
+          <span class="pin pin-br" aria-hidden="true"></span>
+
+          <div class="sheet-header">
+            <span class="sheet-code">CHART N-01 // WATERTIGHT BULKHEADS</span>
+            <h2>Built for Idiomatic Stable Rust</h2>
+            <p class="section-lead">
+              Keep everyday Rust crates (Tokio, Axum, SQLx, Reqwest) in thin human-reviewed server shells while
+              business logic lives in zero-dependency <code>#![no_std]</code> verified crates—no framework attributes required.
+            </p>
+          </div>
+
+          <div class="grid">
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10"/><path d="m9 12 2 2 4-4"/></svg>
+                <h3>Z3-Proved Pure Specs</h3>
+              </div>
+              <p>
+                Lowers stable Rust via <code>syn</code> to SMT-LIB2 and discharges proofs in <strong>Z3</strong>:
+                <code>i8..i128</code>, <code>u8..u128</code>, <code>Option&lt;T&gt;</code>, <code>Result&lt;T, E&gt;</code>,
+                explicit <code>.checked_*</code> / <code>.saturating_*</code> / <code>.wrapping_*</code> / <code>.abs_diff()</code>,
+                shift bounds, and <code>&amp;mut</code> invariants with <code>old(...)</code>.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/></svg>
+                <h3>Proven Panic-Freedom</h3>
+              </div>
+              <p>
+                With <code>Panic: forbid</code> (default), every reachable <code>.unwrap()</code>,
+                <code>.expect()</code>, <code>.clamp(lo, hi)</code>, division, shift overflow, and <code>panic!()</code>
+                becomes a path-sensitive Z3 proof obligation.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M9 21V9"/></svg>
+                <h3>Capability Confinement</h3>
+              </div>
+              <p>
+                Statically forbids <code>unsafe</code>, ambient <code>std::{fs,net,io,env,process,time}</code>,
+                unpermitted <code>alloc</code>, interior-mutable statics, and non-deterministic <code>HashMap</code>
+                (<code>RandomState</code>)—plus closed-world <code>## Topology</code> and crate <code>## Dependencies</code> ceilings.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7"/><path d="M6 9v12"/></svg>
+                <h3>Mermaid FSMs, Sequences &amp; Topology</h3>
+              </div>
+              <p>
+                Verify closed-world <code>stateDiagram-v2</code> FSMs (including <code>&amp;mut State</code> transitions and
+                safety obligations), executable <code>## Sequence</code> diagrams, and <code>## Topology</code> flowcharts.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3h18v18H3z"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/></svg>
+                <h3>Tables, <code>## Tests</code> &amp; Scenarios</h3>
+              </div>
+              <p>
+                Execute Markdown example tables, <code>## Tests</code>, <code>#### Case</code> / <code>@file</code>,
+                seeded <code>#### Fuzz</code>, and <code>#### Simulate</code> sweeps—plus opt-in
+                <code>--coverage</code> and <code>--mutation</code> completeness gates—or compile tables into
+                <code>cargo test</code> with <code>plimsoll::spec_tests!</code> under <code>[dev-dependencies]</code>.
+              </p>
+            </article>
+
+            <article class="card">
+              <div class="card-head">
+                <svg class="card-icon" xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5"/><path d="M3 12a9 3 0 0 0 18 0"/></svg>
+                <h3>Receipts, Proof Cache &amp; MCP Oracle</h3>
+              </div>
+              <p>
+                SHA-256 content-addressed proofs persist in <code>.plimsoll-cache/</code>,
+                <code>cargo plimsoll verify --json</code> emits <code>verifiedmark-report/0.5</code> with <code>digests</code>
+                and federation <code>evidence[]</code> for cross-profile <code>## Imports</code> receipts (<code>--attestations</code>), plus <code>cargo plimsoll mcp</code>.
+              </p>
+            </article>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- CHART 3: Side-by-Side Manifest Spec & Hull Implementation -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="spread-header">
+          <span class="sheet-code sheet-code-deck">CHART N-02 // MINI-REDIS EXAMPLE</span>
+          <h2 class="deck-heading">
+            <span>Human Spec</span>
+            <svg class="heading-arrow" xmlns="http://www.w3.org/2000/svg" width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m12 5 7 7-7 7"/></svg>
+            <span>Zero-Dep Rust Core</span>
+          </h2>
+          <p class="deck-lead">
+            From <a href="https://github.com/bradwestness/plimsoll/tree/main/examples/mini-redis"><code>examples/mini-redis</code></a>:
+            review <code>frame.rs.v.md</code>; pair it with plain, zero-dependency <code>#![no_std]</code> Rust in <code>frame.rs</code>.
+          </p>
+        </div>
+
+        <div class="split-grid">
+          <div class="code-panel spec-sheet">
+            <div class="code-label">
+              <span class="file-title">frame.rs.v.md</span>
+              <span class="stamp stamp-review">Human Reviewed</span>
+            </div>
+            <pre class="code-block"><code><span class="tok-kw"># mini_redis/frame</span>
+
+<span class="tok-ty">## Permissions</span>
+- Only: <span class="tok-str">`pure`</span>
+
+<span class="tok-ty">## Constants</span>
+- <span class="tok-str">`MAX_BULK_LEN = 536870912`</span>
+
+<span class="tok-ty">## Limits</span>
+- Overflow: checked
+- Panic: forbid
+
+<span class="tok-ty">## Behavior</span>
+
+<span class="tok-fn">### `validate_bulk_len(declared_len: i64) -&gt; Option&lt;u64&gt;`</span>
+
+- When <span class="tok-str">`declared_len &lt; 0`</span>, returns <span class="tok-str">`result == None`</span>
+- When <span class="tok-str">`declared_len &gt; MAX_BULK_LEN`</span>, returns <span class="tok-str">`result == None`</span>
+- When <span class="tok-str">`0 &lt;= declared_len &lt;= MAX_BULK_LEN`</span>, returns <span class="tok-str">`result == Some(declared_len)`</span>
+
+| declared_len | returns |
+| --- | --- |
+| -1 | None |
+| 1024 | Some(1024) |
+| 536870913 | None |</code></pre>
+          </div>
+
+          <div class="code-panel impl-sheet">
+            <div class="code-label">
+              <span class="file-title">frame.rs</span>
+              <span class="stamp stamp-proved">Z3 Proved &middot; #![no_std]</span>
+            </div>
+            <pre class="code-block"><code><span class="tok-cm">//! Zero runtime deps. Plain idiomatic Rust.</span>
+
+<span class="tok-kw">pub fn</span> <span class="tok-fn">validate_bulk_len</span>(declared_len: <span class="tok-ty">i64</span>) -&gt; <span class="tok-ty">Option</span>&lt;<span class="tok-ty">u64</span>&gt; {
+    <span class="tok-kw">if</span> (<span class="tok-num">0</span>..=<span class="tok-num">536_870_912</span>).<span class="tok-fn">contains</span>(&amp;declared_len) {
+        <span class="tok-ty">Some</span>(declared_len.<span class="tok-fn">unsigned_abs</span>())
+    } <span class="tok-kw">else</span> {
+        <span class="tok-ty">None</span>
+    }
+}</code></pre>
+          </div>
+        </div>
+        <ul>
+          <li><a href="https://github.com/bradwestness/plimsoll/tree/main/examples/beacon">Beacon</a> verifies packed telemetry fields with bit-vector proofs.</li>
+          <li><a href="https://github.com/bradwestness/plimsoll/tree/main/examples/trendline">Trendline</a> proves portable slice scans with inductive invariants.</li>
+          <li><a href="https://github.com/bradwestness/plimsoll/tree/main/examples/greenhouse">Greenhouse</a> checks watering cooldowns with clock and database scenarios.</li>
+        </ul>
+      </div>
+    </section>
+
+    <!-- CHART 4: Captain's Logbook Quickstart -->
+    <section class="deck-section">
+      <div class="container">
+        <div class="chart-sheet quickstart-sheet">
+          <span class="pin pin-tl" aria-hidden="true"></span>
+          <span class="pin pin-tr" aria-hidden="true"></span>
+          <span class="pin pin-bl" aria-hidden="true"></span>
+          <span class="pin pin-br" aria-hidden="true"></span>
+
+          <div class="sheet-header">
+            <span class="sheet-code">CHART N-03 // DECK WORKFLOW</span>
+            <h2>Get Started with <code>cargo plimsoll</code></h2>
+            <p class="section-lead">
+              Bootstrap any Rust workspace in seconds and run static capability checks, disk-cached Z3 proofs,
+              and Mermaid FSM verification locally or in CI.
+            </p>
+          </div>
+
+          <pre class="code-block cli-slate"><code><span class="tok-cm"># Install the Cargo subcommand</span>
+cargo install cargo-plimsoll
+
+<span class="tok-cm"># Auto-provision pinned, SHA-256-verified Z3 (or detect local z3)</span>
+cargo plimsoll setup
+
+<span class="tok-cm"># Bootstrap .gitattributes and a starter src/verified/quota.{rs.v.md,rs} slice</span>
+cargo plimsoll init --sample
+
+<span class="tok-cm"># Run capability checks, Z3 formal proofs, and Mermaid FSM verification</span>
+cargo plimsoll verify ./crates
+
+<span class="tok-cm"># Emit canonical verifiedmark-report/0.5 JSON for CI or coding agents</span>
+cargo plimsoll verify ./crates --json
+
+<span class="tok-cm"># Optional Stage 10/11 branch coverage and mutation completeness gates</span>
+cargo plimsoll verify ./crates --coverage --mutation --json</code></pre>
+
+          <aside class="callout-note">
+            <p>
+              <strong>Built on <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> <code>v0.3.0</code>
+              (<a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md"><code>verifiedmark-rust/0.5</code></a>):</strong>
+              Plimsoll implements the open <a href="https://verifiedmark.westness.cc/">VerifiedMark</a> specification standard
+              and its canonical <a href="https://github.com/bradwestness/verifiedmark/blob/main/profiles/rust.md">Rust profile</a>
+              for mechanically verifiable <code>*.rs.v.md</code> contracts and machine-checkable verification reports.
+            </p>
+          </aside>
+        </div>
+      </div>
+    </section>
